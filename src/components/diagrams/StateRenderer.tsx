@@ -3,7 +3,7 @@ import dagre from 'dagre';
 import type { RendererHandle, RendererProps } from '../../utils/diagrams/registry';
 import type { StateDiagramIR, StateNode } from '../../utils/diagrams/types';
 import { getDiagramTheme } from './shared/theme';
-import { buildStateSvg, svgStringToElement, type StateBuildPositions } from '../../utils/diagrams/svgBuilders';
+import { buildStateSvg, splitOnBr, svgStringToElement, type StateBuildPositions } from '../../utils/diagrams/svgBuilders';
 
 type StateRendererProps = RendererProps<'state'>;
 
@@ -12,8 +12,12 @@ const COMPOSITE_PAD = 18;
 
 function stateNodeSize(s: StateNode): { width: number; height: number } {
   if (s.kind === 'start' || s.kind === 'end') return { width: 80, height: 32 };
-  const len = (s.label || s.id).length;
-  return { width: Math.max(96, len * 9 + 40), height: 44 };
+  const segs = splitOnBr(s.label || s.id);
+  const maxLen = Math.max(...segs.map((seg) => seg.length));
+  return {
+    width: Math.max(96, maxLen * 9 + 40),
+    height: 44 + (segs.length - 1) * 14,
+  };
 }
 
 interface InnerLayout {

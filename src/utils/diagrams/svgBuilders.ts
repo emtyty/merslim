@@ -138,44 +138,70 @@ function flowchartNodeSize(node: NodeIR): { width: number; height: number } {
   }
   if (node.kind === 'icon') return { width: 100, height: 96 };
   if (node.kind === 'decision') {
-    const len = node.label.length;
+    const segs = splitOnBr(node.label);
+    const maxLen = Math.max(...segs.map((s) => s.length));
+    const wrapLines = segs.reduce((acc, s) => acc + Math.max(1, Math.ceil(s.length / 16)), 0);
     return {
-      width: Math.max(140, Math.min(280, len * 11 + 60)),
-      height: Math.max(96, Math.min(160, Math.ceil(len / 16) * 32 + 64)),
+      width: Math.max(140, Math.min(280, maxLen * 11 + 60)),
+      height: Math.max(96, Math.min(160, wrapLines * 32 + 64)),
     };
   }
   if (node.kind === 'queue') return { width: 220, height: 64 };
   // rect (default)
-  const len = node.label.length;
-  const lines = Math.max(1, Math.ceil(len / 24));
+  const segs = splitOnBr(node.label);
+  const maxLen = Math.max(...segs.map((s) => s.length));
+  const wrapLines = segs.reduce((acc, s) => acc + Math.max(1, Math.ceil(s.length / 24)), 0);
   return {
-    width: Math.max(160, Math.min(320, len * 8 + 40)),
-    height: 48 + (lines - 1) * 18,
+    width: Math.max(160, Math.min(320, maxLen * 8 + 40)),
+    height: 48 + (wrapLines - 1) * 18,
   };
 }
 
 function stateNodeSize(s: StateNode): { width: number; height: number } {
   if (s.kind === 'start' || s.kind === 'end') return { width: 24, height: 24 };
-  const len = (s.label || s.id).length;
-  return { width: Math.max(96, len * 9 + 40), height: 44 };
+  const segs = splitOnBr(s.label || s.id);
+  const maxLen = Math.max(...segs.map((seg) => seg.length));
+  return {
+    width: Math.max(96, maxLen * 9 + 40),
+    height: 44 + (segs.length - 1) * 14,
+  };
+}
+
+// Mermaid-style hard line break. Recognised in labels everywhere text is
+// rendered through wrapText/tspans.
+const BR_REGEX = /<br\s*\/?>/gi;
+
+/** Split a label on `<br>` / `<br/>` (case-insensitive) into hard-break
+ *  segments. The `<br>` tokens themselves are removed. Exported so layout
+ *  helpers in renderer components can size boxes consistently. */
+export function splitOnBr(text: string): string[] {
+  return text.split(BR_REGEX);
 }
 
 // Wrap text to multiple `<tspan>` lines for readability inside boxes.
+// Honours `<br/>` as a hard line break; within each segment, word-wraps
+// when the segment exceeds maxChars.
 function wrapText(text: string, maxChars: number): string[] {
-  if (text.length <= maxChars) return [text];
-  const words = text.split(/\s+/);
-  const lines: string[] = [];
-  let line = '';
-  for (const w of words) {
-    if ((line + ' ' + w).trim().length > maxChars && line) {
-      lines.push(line);
-      line = w;
-    } else {
-      line = (line + ' ' + w).trim();
+  const segments = splitOnBr(text);
+  const out: string[] = [];
+  for (const seg of segments) {
+    if (seg.length <= maxChars) {
+      out.push(seg);
+      continue;
     }
+    const words = seg.split(/\s+/);
+    let line = '';
+    for (const w of words) {
+      if ((line + ' ' + w).trim().length > maxChars && line) {
+        out.push(line);
+        line = w;
+      } else {
+        line = (line + ' ' + w).trim();
+      }
+    }
+    if (line) out.push(line);
   }
-  if (line) lines.push(line);
-  return lines;
+  return out;
 }
 
 function tspans(lines: string[], x: number, lineHeight: number): string {
@@ -335,10 +361,11 @@ function buildFlowNode(node: NodeIR, box: BBox, c: KindColors): string {
     const bottom = box.y + box.height;
     const path = `M ${box.x} ${top + ry} A ${rx} ${ry} 0 0 0 ${box.x + box.width} ${top + ry} L ${box.x + box.width} ${bottom - ry} A ${rx} ${ry} 0 0 1 ${box.x} ${bottom - ry} Z`;
     const ellipse = `<ellipse cx="${cx}" cy="${top + ry}" rx="${rx}" ry="${ry}" fill="none" stroke="${c.accent}" stroke-width="2"/>`;
+    const lines = wrapText(node.label, 24);
     return (
       `<path d="${path}" fill="${c.bodyBg}" stroke="${c.border}" stroke-width="1"/>` +
       ellipse +
-      `<text x="${cx}" y="${cy + 6}" text-anchor="middle" font-size="13" font-weight="500" fill="${c.text}">${escXml(node.label)}</text>`
+      `<text x="${cx}" y="${cy + 6 - (lines.length - 1) * 7}" text-anchor="middle" font-size="13" font-weight="500" fill="${c.text}">${tspans(lines, cx, 14)}</text>`
     );
   }
 
@@ -353,10 +380,11 @@ function buildFlowNode(node: NodeIR, box: BBox, c: KindColors): string {
 
   if (node.kind === 'queue') {
     // double-rect (subroutine)
+    const lines = wrapText(node.label, 24);
     return (
       `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" rx="8" fill="${c.bodyBg}" stroke="${c.accent}" stroke-width="1"/>` +
       `<rect x="${box.x + 4}" y="${box.y + 4}" width="${box.width - 8}" height="${box.height - 8}" rx="5" fill="none" stroke="${c.border}" stroke-width="1"/>` +
-      `<text x="${cx}" y="${cy + 5}" text-anchor="middle" font-size="13" font-weight="500" fill="${c.text}">${escXml(node.label)}</text>`
+      `<text x="${cx}" y="${cy + 5 - (lines.length - 1) * 8}" text-anchor="middle" font-size="13" font-weight="500" fill="${c.text}">${tspans(lines, cx, 16)}</text>`
     );
   }
 

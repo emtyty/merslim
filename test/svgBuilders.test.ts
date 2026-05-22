@@ -92,6 +92,47 @@ describe('buildFlowchartSvg', () => {
     const svg = buildFlowchartSvg(ir, new Map());
     expectValidSvg(svg);
   });
+
+  it('renders <br/> in labels as multi-line tspans, not literal text', () => {
+    // Cover every variant + every flowchart node shape that uses wrapText.
+    const variants: FlowchartIR = {
+      type: 'flowchart',
+      direction: 'LR',
+      nodes: [
+        { id: 'r', label: 'Line A<br/>Line B', kind: 'plain' },        // rect
+        { id: 'd', label: 'Yes?<br>No?', kind: 'decision' },           // diamond
+        { id: 's', label: 'Start<br />Now', kind: 'start' },           // circle
+        { id: 'db', label: 'rows<BR/>db', kind: 'database' },          // cylinder
+        { id: 'q', label: 'queue<br/>worker', kind: 'queue' },         // double-rect
+      ],
+      edges: [],
+    };
+    const { nodePositions } = layoutFlowchart(variants);
+    const svg = buildFlowchartSvg(variants, nodePositions);
+    expectValidSvg(svg);
+    // The literal `<br/>` (or its escaped form) must NOT appear in output.
+    expect(svg).not.toMatch(/&lt;br/i);
+    // Each segment must be present as separate text content.
+    for (const seg of ['Line A', 'Line B', 'Yes?', 'No?', 'Start', 'Now', 'rows', 'db', 'queue', 'worker']) {
+      expect(svg).toContain(seg);
+    }
+    // And the second line of each multi-line label must be in a `dy`-shifted tspan.
+    expect(svg).toMatch(/<tspan[^>]*dy="\d+"[^>]*>Line B<\/tspan>/);
+    expect(svg).toMatch(/<tspan[^>]*dy="\d+"[^>]*>No\?<\/tspan>/);
+  });
+
+  it('keeps `<script>` escaped even though `<br>` is whitelisted', () => {
+    const ir: FlowchartIR = {
+      type: 'flowchart',
+      direction: 'LR',
+      nodes: [{ id: 'a', label: 'safe<br/><script>alert(1)</script>', kind: 'plain' }],
+      edges: [],
+    };
+    const { nodePositions } = layoutFlowchart(ir);
+    const svg = buildFlowchartSvg(ir, nodePositions);
+    expect(svg).not.toContain('<script>');
+    expect(svg).toContain('&lt;script&gt;');
+  });
 });
 
 describe('buildPieSvg', () => {

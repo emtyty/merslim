@@ -10,6 +10,7 @@ import {
   buildClassSvg,
   buildErSvg,
   buildFlowchartSvg,
+  splitOnBr,
 } from './svgBuilders';
 import type {
   ClassDiagramIR,
@@ -30,10 +31,11 @@ const ER_HEADER_H = 34;
 const ER_ROW_H = 26;
 
 function flowchartNodeSize(label: string): NodeSize {
-  const len = label.length;
+  const segs = splitOnBr(label);
+  const maxLen = Math.max(...segs.map((s) => s.length));
   return {
-    width: Math.max(160, Math.min(320, len * 8 + 40)),
-    height: 48,
+    width: Math.max(160, Math.min(320, maxLen * 8 + 40)),
+    height: 48 + (segs.length - 1) * 18,
   };
 }
 

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { layoutFlowchart, type NodeSize } from '../../utils/diagrams/layout/dagreLayout';
 import type { RendererProps, RendererHandle } from '../../utils/diagrams/registry';
 import { getDiagramTheme } from './shared/theme';
-import { buildFlowchartSvg, svgStringToElement } from '../../utils/diagrams/svgBuilders';
+import { buildFlowchartSvg, splitOnBr, svgStringToElement } from '../../utils/diagrams/svgBuilders';
 
 // SVG-first rendering. The same builder produces both the on-screen view
 // and the SVG/PNG download — guaranteed WYSIWYG by construction. Drops
@@ -15,15 +15,22 @@ const NODE_SIZE = {
 } as const;
 
 function rectSize(label: string): NodeSize {
-  const width = Math.max(160, Math.min(320, label.length * 8 + 40));
-  const lines = Math.max(1, Math.ceil(label.length / 24));
-  return { width, height: 48 + (lines - 1) * 18 };
+  const segs = splitOnBr(label);
+  const maxLen = Math.max(...segs.map((s) => s.length));
+  const wrapLines = segs.reduce((acc, s) => acc + Math.max(1, Math.ceil(s.length / 24)), 0);
+  return {
+    width: Math.max(160, Math.min(320, maxLen * 8 + 40)),
+    height: 48 + (wrapLines - 1) * 18,
+  };
 }
 
 function diamondSize(label: string): NodeSize {
+  const segs = splitOnBr(label);
+  const maxLen = Math.max(...segs.map((s) => s.length));
+  const wrapLines = segs.reduce((acc, s) => acc + Math.max(1, Math.ceil(s.length / 16)), 0);
   return {
-    width: Math.max(140, Math.min(280, label.length * 11 + 60)),
-    height: Math.max(96, Math.min(160, Math.ceil(label.length / 16) * 32 + 64)),
+    width: Math.max(140, Math.min(280, maxLen * 11 + 60)),
+    height: Math.max(96, Math.min(160, wrapLines * 32 + 64)),
   };
 }
 

@@ -42,11 +42,20 @@ const SAMPLES: { name: string; source: string }[] = [
   {
     name: 'flowchart',
     source: `flowchart LR
-      A[Receive order] --> B{Payment OK?}
-      B -- yes --> C[Ship]
-      B -- no --> D[Cancel]
+      A[Receive<br/>order] --> B{Payment<br/>OK?}
+      B -- yes --> C[Ship<br/>package]
+      B -- no --> D[Cancel<br/>and refund]
       C --> E((Done))
       D --> E`,
+  },
+  {
+    name: 'br-demo',
+    source: `flowchart TB
+      R[Rect line one<br/>rect line two] --> D{Diamond<br/>two lines?}
+      D -- yes --> S((Start<br/>here))
+      D -- no --> DB[(DB rows<br/>cached)]
+      S --> Q[[Queue<br/>worker pool]]
+      DB --> Q`,
   },
   {
     name: 'class',
