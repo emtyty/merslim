@@ -1,6 +1,6 @@
 {
   "name": "merslim",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "A slimmer mermaid — SVG + ASCII diagram renderer for mermaid-style syntax. 14 native diagram types, zero mermaid runtime dependency.",
   "license": "MIT",
   "type": "module",
