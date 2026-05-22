@@ -90,6 +90,16 @@ const SAMPLES: { name: string; source: string }[] = [
       }`,
   },
   {
+    name: 'er-br',
+    source: `erDiagram
+      TASK ||..o{ CROSS_TASK_REJECTION_RECORD : "captures from-task and<br/>to-task on every reject"
+      TASK ||..o{ TASK_ASSET_LINK : "lists each task's<br/>input and output assets"
+      TASK_ASSET_LINK }o..|| PER_ASSET_REJECTION_MARKER : "the marker<br/>lives on the asset"
+      ASSET_LIFECYCLE ||--o{ PER_ASSET_REJECTION_MARKER : "one marker row<br/>per asset stage"
+      WORK_UNIT ||--o{ TASK : "tasks belong<br/>to a work unit"
+      WORK_UNIT ||--o{ REVIEWER_SELECTION_RECORD : "records the<br/>reviewer's per-asset picks"`,
+  },
+  {
     name: 'pie',
     source: `pie showData
       title Traffic sources

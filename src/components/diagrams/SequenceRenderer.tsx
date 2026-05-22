@@ -2,6 +2,24 @@ import { Fragment, useEffect, useMemo, useRef } from 'react';
 import type { RendererHandle, RendererProps } from '../../utils/diagrams/registry';
 import type { SequenceArrow, SequenceMessage, SequenceNote, SequenceParticipant, SequenceStep } from '../../utils/diagrams/types';
 import { getDiagramTheme } from './shared/theme';
+import { splitOnBr } from '../../utils/diagrams/svgBuilders';
+
+const LINE_H = 14;
+
+/** Render text with Mermaid-style `<br/>` line breaks. Single-line text
+ *  renders as plain content (no tspan wrapping), so existing snapshots
+ *  for single-line labels stay identical. */
+function MultilineText({ x, children }: { x: number; children: string }) {
+  const lines = splitOnBr(children);
+  if (lines.length === 1) return <>{lines[0]}</>;
+  return (
+    <>
+      {lines.map((line, i) => (
+        <tspan key={i} x={x} dy={i === 0 ? 0 : LINE_H}>{line}</tspan>
+      ))}
+    </>
+  );
+}
 
 type SequenceRendererProps = RendererProps<'sequence'>;
 
@@ -122,7 +140,7 @@ export default function SequenceRenderer({ ir, dark = false, handleRef }: Sequen
                 fontWeight={600}
                 fill={headText}
               >
-                {truncate(p.label, 18)}
+                <MultilineText x={x}>{truncate(p.label, 18)}</MultilineText>
               </text>
             </g>
           );
@@ -191,7 +209,7 @@ export default function SequenceRenderer({ ir, dark = false, handleRef }: Sequen
                 fontWeight={600}
                 fill={headText}
               >
-                {truncate(p.label, 18)}
+                <MultilineText x={x}>{truncate(p.label, 18)}</MultilineText>
               </text>
             </g>
           );
@@ -266,23 +284,27 @@ function MessageStep({
           fill={labelColor}
           textAnchor={dir === 1 ? 'start' : 'start'}
         >
-          {labelText}
+          <MultilineText x={labelXPos}>{labelText}</MultilineText>
         </text>
       </g>
     );
   }
 
+  const msgLabelText = truncate(msg.label, 60);
+  const msgLabelLines = splitOnBr(msgLabelText);
+  // Stack multi-line labels upward so the bottom line stays at labelY (just above the arrow).
+  const msgLabelTopY = labelY - (msgLabelLines.length - 1) * LINE_H;
   return (
     <g>
       <text
         x={labelX}
-        y={labelY}
+        y={msgLabelTopY}
         textAnchor="middle"
         fontSize={11}
         fill={labelColor}
         fontWeight={500}
       >
-        {truncate(msg.label, 60)}
+        <MultilineText x={labelX}>{msgLabelText}</MultilineText>
       </text>
       <line
         x1={fromX}
@@ -332,20 +354,26 @@ function NoteStep({
     w = 140;
   }
 
+  const noteText = truncate(note.text, 50);
+  const noteLines = splitOnBr(noteText);
+  const noteH = Math.max(NOTE_H, noteLines.length * LINE_H + 12);
+  const cx = x + w / 2;
+  // Vertically centre the lines within the (possibly enlarged) note box.
+  const firstLineY = y - 6 + noteH / 2 + 5 - (noteLines.length - 1) * LINE_H / 2;
   return (
     <g>
       <rect
         x={x}
         y={y - 6}
         width={w}
-        height={NOTE_H}
+        height={noteH}
         rx={4}
         fill={fill}
         stroke={border}
         strokeWidth={1}
       />
-      <text x={x + w / 2} y={y + NOTE_H / 2 - 1} textAnchor="middle" fontSize={11} fill={textColor}>
-        {truncate(note.text, 50)}
+      <text x={cx} y={firstLineY} textAnchor="middle" fontSize={11} fill={textColor}>
+        <MultilineText x={cx}>{noteText}</MultilineText>
       </text>
     </g>
   );
@@ -402,7 +430,13 @@ function computeLayout(
   let y = 36;
   for (const step of steps) {
     placedSteps.push({ step, y });
-    y += step.kind === 'note' ? NOTE_H + 16 : STEP_GAP;
+    if (step.kind === 'note') {
+      const noteLines = splitOnBr(step.text).length;
+      y += Math.max(NOTE_H, noteLines * LINE_H + 12) + 16;
+    } else {
+      const msgLines = splitOnBr(step.label).length;
+      y += STEP_GAP + Math.max(0, msgLines - 1) * LINE_H;
+    }
   }
 
   return {

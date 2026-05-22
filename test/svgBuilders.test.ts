@@ -283,6 +283,38 @@ describe('buildErSvg', () => {
     expectValidSvg(svg);
     expect(svg).toContain('USER');
   });
+
+  it('renders <br/> in relation labels as multi-line tspans', () => {
+    const ir: ERDiagramIR = {
+      type: 'er',
+      schema: {
+        inputFormat: 'unknown',
+        tables: [
+          { name: 'TASK', columns: [] },
+          { name: 'CROSS_TASK_REJECTION_RECORD', columns: [] },
+        ],
+        relations: [
+          {
+            fromTable: 'TASK',
+            fromCol: 'captures from-task and<br/>to-task on every reject',
+            toTable: 'CROSS_TASK_REJECTION_RECORD',
+            toCol: 'captures from-task and<br/>to-task on every reject',
+            nullable: true,
+          },
+        ],
+      },
+    };
+    const positions = new Map([
+      ['TASK', { x: 0, y: 0, width: 200, height: 60 }],
+      ['CROSS_TASK_REJECTION_RECORD', { x: 400, y: 0, width: 200, height: 60 }],
+    ]);
+    const svg = buildErSvg(ir, positions);
+    expectValidSvg(svg);
+    expect(svg).not.toMatch(/&lt;br/i);
+    expect(svg).toContain('captures from-task and');
+    expect(svg).toContain('to-task on every reject');
+    expect(svg).toMatch(/<tspan[^>]*dy="\d+"[^>]*>to-task on every reject<\/tspan>/);
+  });
 });
 
 describe('buildClassSvg', () => {

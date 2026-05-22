@@ -392,6 +392,17 @@ describe('parseMermaidERDiagram', () => {
     expect(customer.columns[1]).toMatchObject({ name: 'email', isPK: true });
     expect(ir.schema.relations).toHaveLength(1);
   });
+
+  it('strips surrounding quotes from relation labels', () => {
+    const ir = parseMermaidERDiagram(`erDiagram
+      TASK ||..o{ CROSS_TASK_REJECTION_RECORD : "captures from-task and<br/>to-task on every reject"`);
+    expect(ir.schema.relations).toHaveLength(1);
+    const rel = ir.schema.relations[0];
+    // Quote stripping: the literal '"' must not leak into the surrogate column field.
+    expect(rel.fromCol.startsWith('"')).toBe(false);
+    expect(rel.fromCol.endsWith('"')).toBe(false);
+    expect(rel.fromCol).toBe('captures from-task and<br/>to-task on every reject');
+  });
 });
 
 describe('parseGantt', () => {

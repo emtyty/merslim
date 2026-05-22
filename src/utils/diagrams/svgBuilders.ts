@@ -650,7 +650,10 @@ export function buildErSvg(
     parts.push(`<path d="M ${fx} ${fy} C ${c1x} ${fy}, ${c2x} ${ty}, ${tx} ${ty}" stroke="${common.edgeColor}" stroke-width="1.4" fill="none" stroke-dasharray="5 4" marker-end="url(#arr)"/>`);
     const lx = (fx + tx) / 2;
     const ly = (fy + ty) / 2 - 5;
-    parts.push(`<text x="${lx}" y="${ly}" font-size="9" font-style="italic" fill="${common.subtle}" text-anchor="middle">${escXml(fromColIdx >= 0 ? 'FK' : rel.fromCol)}</text>`);
+    const labelText = fromColIdx >= 0 ? 'FK' : rel.fromCol;
+    const labelLines = splitOnBr(labelText);
+    const labelY = ly - (labelLines.length - 1) * 5;
+    parts.push(`<text x="${lx}" y="${labelY}" font-size="9" font-style="italic" fill="${common.subtle}" text-anchor="middle">${tspans(labelLines, lx, 10)}</text>`);
   }
 
   // Tables

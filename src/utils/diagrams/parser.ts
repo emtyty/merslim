@@ -955,7 +955,7 @@ export function parseMermaidERDiagram(source: string): ERDiagramIR {
       continue;
     }
 
-    // Relation:  CUSTOMER ||--o{ ORDER : places
+    // Relation:  CUSTOMER ||--o{ ORDER : places  or  ORDER : "free text"
     const rel = line.match(/^([A-Z][\w-]*)\s+([|}{o\-.]+)\s+([A-Z][\w-]*)\s*:\s*(.+)$/);
     if (rel) {
       const fromTable = rel[1];
@@ -963,12 +963,15 @@ export function parseMermaidERDiagram(source: string): ERDiagramIR {
       const cardinality = rel[2];
       ensureTable(fromTable);
       ensureTable(toTable);
-      // Use the relation label as the FK column name surrogate
+      // Use the relation label as the FK column name surrogate. Strip
+      // surrounding quotes so `: "free text"` doesn't render with the
+      // quotes visible in the SVG.
+      const labelText = stripQuotes(rel[4].trim());
       relations.push({
         fromTable,
-        fromCol: rel[4].trim(),
+        fromCol: labelText,
         toTable,
-        toCol: rel[4].trim(),
+        toCol: labelText,
         nullable: cardinality.includes('o'),
       });
     }
