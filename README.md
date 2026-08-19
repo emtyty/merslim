@@ -2,6 +2,10 @@
 
 A **slimmer mermaid** — SVG-first diagram renderer for mermaid-style syntax. 14 native diagram types, zero mermaid runtime dependency.
 
+![merslim playground — live editing, 14 diagram types, dark mode, and one-click SVG / PNG / ASCII export](https://raw.githubusercontent.com/emtyty/merslim/main/docs/demo.gif)
+
+<sub>Live editing, the diagram-type gallery, dark mode, and the export toolbar — recorded from [`examples/playground/`](./examples/playground/).</sub>
+
 | | |
 |---|---|
 | Bundle | ~160 KB minified ESM (vs. mermaid's ~3 MB lazy-loaded / ~7 MB full) |
@@ -331,7 +335,6 @@ merslim parses a curated subset of mermaid syntax. The full contract is enforced
 |---|---|
 | flowchart | Multi-target shorthand `A & B --> C & D` |
 | flowchart | Trapezoid shape `[/Foo\]` (falls back to rect) |
-| flowchart | `<br/>` in labels treated as literal text, not a line break |
 | sequence | `loop`/`alt`/`opt`/`par` blocks parse but render flat (no visual nesting) |
 | sequence | `autonumber` keyword accepted but not honored |
 | sequence | Bidirectional `<<->>` arrow |
