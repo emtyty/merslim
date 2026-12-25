@@ -45,6 +45,8 @@ export interface DagreLayoutOptions {
   /** Leave room for subgraph frames, their titles and edge labels, and route
    *  the edges. Default: true. Turn off when node sizes are not in px. */
   subgraphFrames?: boolean;
+  /** Run edges horizontally and vertically instead of in curves. */
+  rightAngles?: boolean;
 }
 
 const DAGRE_RANK_DIR: Record<FlowDirection, string> = {
@@ -75,7 +77,7 @@ export function layoutFlowchart(ir: FlowchartIR, options: DagreLayoutOptions = {
   const margin = options.margin ?? 24;
   const boxes = toBoxes(result.nodePositions, sizes);
   const frames = computeSubgraphBoxes(ir, boxes);
-  const edgeRoutes = routeFlowchartEdges(ir, boxes, frames, result.bends);
+  const edgeRoutes = routeFlowchartEdges(ir, boxes, frames, result.bends, options.rightAngles);
   let { width, height } = result;
   for (const frame of frames.values()) {
     width = Math.max(width, frame.x + frame.width + margin);
@@ -108,6 +110,7 @@ export function routeFlowchartEdges(
   boxes: Map<string, BBox>,
   frames: Map<string, BBox>,
   bends?: (EdgeBends | undefined)[],
+  rightAngles = false,
 ): (EdgeRoute | undefined)[] {
   const ends = new Map<string, RouteEnd>();
   for (const [id, box] of frames) ends.set(id, { box, floating: true });
@@ -142,6 +145,7 @@ export function routeFlowchartEdges(
         horizontal,
       };
     }),
+    rightAngles ? [...boxes.values()] : undefined,
   );
 }
 

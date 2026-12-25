@@ -56,6 +56,8 @@ describe('merslim command', () => {
     [['draw', '-'], GOOD, 2],
     [['render', '-', '-f', 'png'], GOOD, 2],
     [['render', '-', '--nope'], GOOD, 2],
+    [['render', '-', '--look', 'technical'], GOOD, 0],
+    [['render', '-', '--look', 'neon'], GOOD, 2],
     [['--help'], '', 0],
   ])('%j exits as documented', (args, input, status) => {
     expect(run(args, input).status).toBe(status);

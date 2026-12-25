@@ -42,6 +42,7 @@ import type {
   TimelineIR,
 } from './types';
 import { layoutFlowchart, routeFlowchartEdges } from './layout/dagreLayout';
+import { TECHNICAL_SHADES, TECHNICAL_TASKS, applyLook, type DiagramLook } from './look';
 import {
   EDGE_LABEL_FONT_SIZE,
   EDGE_LABEL_LINE_HEIGHT,
@@ -173,6 +174,8 @@ export function tspans(lines: string[], x: number, lineHeight: number): string {
 
 export interface BuildOptions {
   dark?: boolean;
+  /** Drawing mode. Default: `default`. */
+  look?: DiagramLook;
   /** Edge paths from the layout, in edge order. Without them, edges run
    *  directly between the given node positions. */
   edgeRoutes?: (EdgeRoute | undefined)[];
@@ -221,7 +224,7 @@ export function buildFlowchartSvg(
 
   const frames = computeSubgraphBoxes(ir, boxes);
 
-  const routes = options.edgeRoutes ?? routeFlowchartEdges(ir, boxes, frames);
+  const routes = options.edgeRoutes ?? routeFlowchartEdges(ir, boxes, frames, undefined, options.look === 'technical');
   const drawn = ir.edges.map((e, i) => (e.kind === 'invisible' ? undefined : routes[i]));
 
   const { minX, minY, width, height } = canvasBounds([...boxes.values(), ...frames.values()], drawn, ir.edges, padding);
@@ -258,7 +261,7 @@ export function buildFlowchartSvg(
   }
 
   parts.push('</svg>');
-  return parts.join('');
+  return applyLook(parts.join(''), options.look);
 }
 
 function buildSubgraphFrame(label: string, box: BBox, common: PaletteCommon, style?: StyleIR): string {
@@ -483,7 +486,7 @@ function buildFlowNode(node: NodeIR, box: BBox, c: KindColors, style?: StyleIR):
   const stripe = `M ${x + 4} ${y + 2} A 10 10 0 0 0 ${x} ${y + 10} V ${y + height - 10} A 10 10 0 0 0 ${x + 4} ${y + height - 2} Z`;
   return (
     `<rect x="${x}" y="${y}" width="${box.width}" height="${height}" rx="10" fill="${c.bodyBg}" stroke="${c.border}" ${outline(1)}/>` +
-    `<path d="${stripe}" fill="${c.accent}"/>` +
+    `<path class="accent" d="${stripe}" fill="${c.accent}"/>` +
     text
   );
 }
@@ -520,7 +523,7 @@ export function buildStateSvg(
 
   const flow = stateToFlowchart(ir);
   const frames = new Map([...boxes].filter(([id]) => !flow.nodes.some((node) => node.id === id)));
-  const routes = options.edgeRoutes ?? routeFlowchartEdges(flow, boxes, frames);
+  const routes = options.edgeRoutes ?? routeFlowchartEdges(flow, boxes, frames, undefined, options.look === 'technical');
   const { minX, minY, width, height } = canvasBounds([...boxes.values()], routes, ir.transitions, padding);
 
   const parts: string[] = [];
@@ -533,9 +536,10 @@ export function buildStateSvg(
     const box = boxes.get(s.id);
     if (!box) continue;
     parts.push(
-      `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" rx="14" fill="${dark ? 'rgba(15,23,42,0.5)' : '#ffffff'}" stroke="${common.border}" stroke-width="1.5"/>` +
+      `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" rx="14" fill="${dark ? 'rgba(15,23,42,0.5)' : '#ffffff'}"/>` +
       `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="32" rx="14" fill="${dark ? '#1e293b' : '#f1f5f9'}"/>` +
       `<rect x="${box.x}" y="${box.y + 18}" width="${box.width}" height="14" fill="${dark ? '#1e293b' : '#f1f5f9'}"/>` +
+      `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" rx="14" fill="none" stroke="${common.border}" stroke-width="1.5"/>` +
       `<line x1="${box.x}" y1="${box.y + 32}" x2="${box.x + box.width}" y2="${box.y + 32}" stroke="${common.border}" stroke-width="1"/>` +
       `<text x="${box.x + box.width / 2}" y="${box.y + 21}" text-anchor="middle" font-size="13" font-weight="600" fill="${common.text}">${escXml(s.label || s.id)}</text>`
     );
@@ -552,7 +556,7 @@ export function buildStateSvg(
   }
 
   parts.push('</svg>');
-  return parts.join('');
+  return applyLook(parts.join(''), options.look);
 }
 
 function buildStateBox(s: StateNode, box: BBox, common: PaletteCommon, dark: boolean): string {
@@ -630,7 +634,7 @@ export function stateToSvg(ir: StateDiagramIR, options: BuildOptions = {}): stri
   const flow = stateToFlowchart(ir);
   const horizontal = flow.direction === 'LR' || flow.direction === 'RL';
   const nodeSizes = new Map(ir.states.map((s) => [s.id, stateSize(s, horizontal)]));
-  const { nodePositions, edgeRoutes } = layoutFlowchart(flow, { nodeSizes, nodeSeparation: 50, rankSeparation: 60 });
+  const { nodePositions, edgeRoutes } = layoutFlowchart(flow, { rightAngles: options.look === 'technical', nodeSizes, nodeSeparation: 50, rankSeparation: 60 });
   const boxes = new Map([...nodePositions].map(([id, pos]) => [id, { ...pos, ...nodeSizes.get(id)! }]));
   const topLevel = new Map([...computeSubgraphBoxes(flow, boxes), ...boxes]);
   return buildStateSvg(ir, { topLevel, children: new Map() }, { ...options, edgeRoutes });
@@ -649,7 +653,7 @@ export function buildClassSvg(
 
   if (positions.size === 0) return svgOpen(0, 0, 100, 100, common.canvasBg) + '</svg>';
 
-  const routes = options.edgeRoutes ?? routeFlowchartEdges(classToFlowchart(ir), positions, new Map());
+  const routes = options.edgeRoutes ?? routeFlowchartEdges(classToFlowchart(ir), positions, new Map(), undefined, options.look === 'technical');
   const { minX, minY, width, height } = canvasBounds([...positions.values()], routes, ir.relations, padding);
 
   const parts: string[] = [];
@@ -690,7 +694,7 @@ export function buildClassSvg(
   }
 
   parts.push('</svg>');
-  return parts.join('');
+  return applyLook(parts.join(''), options.look);
 }
 
 function classMarkers(common: PaletteCommon): string {
@@ -739,7 +743,7 @@ function classSize(cls: ClassNode): { width: number; height: number } {
 /** One-call class diagram → SVG. */
 export function classToSvg(ir: ClassDiagramIR, options: BuildOptions = {}): string {
   const nodeSizes = new Map(ir.classes.map((c) => [c.id, classSize(c)]));
-  const { nodePositions, edgeRoutes } = layoutFlowchart(classToFlowchart(ir), { nodeSizes, nodeSeparation: 50, rankSeparation: 70 });
+  const { nodePositions, edgeRoutes } = layoutFlowchart(classToFlowchart(ir), { rightAngles: options.look === 'technical', nodeSizes, nodeSeparation: 50, rankSeparation: 70 });
   const positions = new Map([...nodePositions].map(([id, pos]) => [id, { ...pos, ...nodeSizes.get(id)! }]));
   return buildClassSvg(ir, positions, { ...options, edgeRoutes });
 }
@@ -754,9 +758,11 @@ function buildClassNode(cls: ClassNode, p: { x: number; y: number; width: number
 
   const parts: string[] = [];
   parts.push(`<g transform="translate(${p.x},${p.y})">`);
-  parts.push(`<rect width="${p.width}" height="${p.height}" rx="8" fill="${dark ? '#0f172a' : '#ffffff'}" stroke="${common.border}" stroke-width="1"/>`);
+  parts.push(`<rect width="${p.width}" height="${p.height}" rx="8" fill="${dark ? '#0f172a' : '#ffffff'}"/>`);
   parts.push(`<rect width="${p.width}" height="${headerH}" rx="8" fill="${dark ? '#1e293b' : '#f1f5f9'}"/>`);
   parts.push(`<rect y="${headerH - 8}" width="${p.width}" height="8" fill="${dark ? '#1e293b' : '#f1f5f9'}"/>`);
+  // Outlined last, so the header does not cover the line.
+  parts.push(`<rect width="${p.width}" height="${p.height}" rx="8" fill="none" stroke="${common.border}" stroke-width="1"/>`);
   parts.push(`<line x1="0" y1="${headerH}" x2="${p.width}" y2="${headerH}" stroke="${common.border}"/>`);
   if (cls.stereotype) {
     parts.push(`<text x="${p.width / 2}" y="17" text-anchor="middle" font-size="10" font-style="italic" fill="${common.subtle}">«${escXml(cls.stereotype)}»</text>`);
@@ -813,7 +819,7 @@ export function buildErSvg(
     ir.schema.tables.find((t) => t.name === table)?.columns.findIndex((c) => c.name === col) ?? -1;
   const byColumn = ir.schema.relations.map((r) => columnOf(r.fromTable, r.fromCol) >= 0 || columnOf(r.toTable, r.toCol) >= 0);
   const flow = erToFlowchart(ir);
-  const routes = (options.edgeRoutes ?? routeFlowchartEdges(flow, positions, new Map())).map((r, i) => (byColumn[i] ? undefined : r));
+  const routes = (options.edgeRoutes ?? routeFlowchartEdges(flow, positions, new Map(), undefined, options.look === 'technical')).map((r, i) => (byColumn[i] ? undefined : r));
   const { minX, minY, width, height } = canvasBounds([...positions.values()], routes, flow.edges, padding);
 
   const parts: string[] = [];
@@ -855,7 +861,8 @@ export function buildErSvg(
     const cp = Math.max(40, Math.abs(tx - fx) * 0.55);
     const c1x = goRight ? fx + cp : fx - cp;
     const c2x = goRight ? tx - cp : tx + cp;
-    parts.push(`<path d="M ${fx} ${fy} C ${c1x} ${fy}, ${c2x} ${ty}, ${tx} ${ty}" stroke="${common.edgeColor}" stroke-width="1.4" fill="none" stroke-dasharray="5 4" marker-end="url(#arr)"/>`);
+    const d = options.look === 'technical' ? `H ${(fx + tx) / 2} V ${ty} H ${tx}` : `C ${c1x} ${fy}, ${c2x} ${ty}, ${tx} ${ty}`;
+    parts.push(`<path d="M ${fx} ${fy} ${d}" stroke="${common.edgeColor}" stroke-width="1.4" fill="none" stroke-dasharray="5 4" marker-end="url(#arr)"/>`);
     const lx = (fx + tx) / 2;
     const ly = (fy + ty) / 2 - 5;
     const labelText = fromColIdx >= 0 ? 'FK' : rel.fromCol;
@@ -869,9 +876,11 @@ export function buildErSvg(
     const p = positions.get(table.name);
     if (!p) continue;
     parts.push(`<g transform="translate(${p.x},${p.y})">`);
-    parts.push(`<rect width="${p.width}" height="${p.height}" rx="8" fill="${dark ? '#0f172a' : '#ffffff'}" stroke="${common.border}" stroke-width="1"/>`);
+    parts.push(`<rect width="${p.width}" height="${p.height}" rx="8" fill="${dark ? '#0f172a' : '#ffffff'}"/>`);
     parts.push(`<rect x="0.5" y="0.5" width="${p.width - 1}" height="${HEADER_H - 1}" rx="7.5" fill="${dark ? '#1e293b' : '#f8fafc'}"/>`);
     if (table.columns.length) parts.push(`<rect y="${HEADER_H - 8}" x="0.5" width="${p.width - 1}" height="8" fill="${dark ? '#1e293b' : '#f8fafc'}"/>`);
+    // Outlined last, so the header does not cover the line.
+    parts.push(`<rect width="${p.width}" height="${p.height}" rx="8" fill="none" stroke="${common.border}" stroke-width="1"/>`);
     if (table.columns.length) parts.push(`<line x1="0" y1="${HEADER_H}" x2="${p.width}" y2="${HEADER_H}" stroke="${common.border}"/>`);
     parts.push(`<text x="12" y="${HEADER_H / 2 + 5}" font-family='${MONO_FAMILY}' font-size="12" font-weight="600" fill="${common.text}">${escXml(table.name)}</text>`);
     for (let i = 0; i < table.columns.length; i++) {
@@ -891,7 +900,7 @@ export function buildErSvg(
   }
 
   parts.push('</svg>');
-  return parts.join('');
+  return applyLook(parts.join(''), options.look);
 }
 
 const ER_MARKER: Record<DbCardinality, string> = {
@@ -933,7 +942,7 @@ export function erToSvg(ir: ERDiagramIR, options: BuildOptions = {}): string {
       return [t.name, { width: Math.ceil(width), height: 34 + t.columns.length * 26 }];
     }),
   );
-  const { nodePositions, edgeRoutes } = layoutFlowchart(erToFlowchart(ir), { nodeSizes, nodeSeparation: 50, rankSeparation: 90 });
+  const { nodePositions, edgeRoutes } = layoutFlowchart(erToFlowchart(ir), { rightAngles: options.look === 'technical', nodeSizes, nodeSeparation: 50, rankSeparation: 90 });
   const positions = new Map([...nodePositions].map(([id, pos]) => [id, { ...pos, ...nodeSizes.get(id)! }]));
   return buildErSvg(ir, positions, { ...options, edgeRoutes });
 }
@@ -978,7 +987,10 @@ export function buildMindmapSvg(
       const ty = cp.y + cp.height / 2;
       const c1x = fx + (tx - fx) * 0.4;
       const c2x = fx + (tx - fx) * 0.6;
-      parts.push(`<path d="M ${fx} ${fy} C ${c1x} ${fy}, ${c2x} ${ty}, ${tx} ${ty}" stroke="${common.edgeColor}" stroke-width="1.5" fill="none"/>`);
+      // Turn half way through the gap between the two columns.
+      const turn = tx > fx ? (p.x + p.width + cp.x) / 2 : (p.x + cp.x + cp.width) / 2;
+      const d = options.look === 'technical' ? `H ${turn} V ${ty} H ${tx}` : `C ${c1x} ${fy}, ${c2x} ${ty}, ${tx} ${ty}`;
+      parts.push(`<path d="M ${fx} ${fy} ${d}" stroke="${common.edgeColor}" stroke-width="1.5" fill="none"/>`);
       collect(c);
     }
   };
@@ -1026,7 +1038,7 @@ export function buildMindmapSvg(
   renderNode(ir.root);
 
   parts.push('</svg>');
-  return parts.join('');
+  return applyLook(parts.join(''), options.look);
 }
 
 const MINDMAP_WRAP = 28;
@@ -1162,7 +1174,7 @@ export function buildGanttSvg(ir: GanttDiagramIR, options: BuildOptions = {}): s
     for (const t of tasks) {
       const x1 = timeToX(new Date(t.start).getTime());
       const x2 = timeToX(new Date(t.end).getTime());
-      const c = colors[t.status] ?? colors.default;
+      const c = (options.look === 'technical' && TECHNICAL_TASKS[t.status]) || (colors[t.status] ?? colors.default);
       parts.push(`<text x="${padding + 8}" y="${cy + rowH / 2 + 4}" font-size="11" fill="${common.text}">${escXml(t.label)}</text>`);
       if (t.status === 'milestone') {
         const cx = x1;
@@ -1177,7 +1189,7 @@ export function buildGanttSvg(ir: GanttDiagramIR, options: BuildOptions = {}): s
   }
 
   parts.push('</svg>');
-  return parts.join('');
+  return applyLook(parts.join(''), options.look);
 }
 
 // ── Timeline ─────────────────────────────────────────────────────────────
@@ -1248,7 +1260,7 @@ export function buildTimelineSvg(ir: TimelineIR, options: BuildOptions = {}): st
   }
 
   parts.push('</svg>');
-  return parts.join('');
+  return applyLook(parts.join(''), options.look);
 }
 
 // ── Pie chart ────────────────────────────────────────────────────────────
@@ -1279,15 +1291,17 @@ export function buildPieSvg(ir: PieChartIR, options: BuildOptions = {}): string 
   if (total === 0 || ir.slices.length === 0) {
     parts.push(`<circle cx="${cx}" cy="${cy}" r="${radius}" fill="${common.border}"/>`);
     parts.push('</svg>');
-    return parts.join('');
+    return applyLook(parts.join(''), options.look);
   }
 
   // Slices
+  const technical = options.look === 'technical';
+  const shades = technical ? TECHNICAL_SHADES : PIE_PALETTE;
   let startAngle = -Math.PI / 2;
   ir.slices.forEach((slice, i) => {
     const fraction = slice.value / total;
     const endAngle = startAngle + fraction * Math.PI * 2;
-    const fill = PIE_PALETTE[i % PIE_PALETTE.length];
+    const fill = shades[i % shades.length];
     if (fraction >= 0.999) {
       parts.push(`<circle cx="${cx}" cy="${cy}" r="${radius}" fill="${fill}" stroke="${common.canvasBg}" stroke-width="2"/>`);
     } else {
@@ -1306,7 +1320,7 @@ export function buildPieSvg(ir: PieChartIR, options: BuildOptions = {}): string 
       const lx = cx + Math.cos(mid) * radius * 0.65;
       const ly = cy + Math.sin(mid) * radius * 0.65;
       parts.push(
-        `<text x="${lx}" y="${ly + 4}" text-anchor="middle" font-size="12" font-weight="600" fill="#ffffff">${(fraction * 100).toFixed(1)}%</text>`
+        `<text x="${lx}" y="${ly + 4}" text-anchor="middle" font-size="12" font-weight="600" fill="${technical ? readableOn(fill) : '#ffffff'}">${(fraction * 100).toFixed(1)}%</text>`
       );
     }
     startAngle = endAngle;
@@ -1316,7 +1330,7 @@ export function buildPieSvg(ir: PieChartIR, options: BuildOptions = {}): string 
   const legendX = cx + radius + 24;
   let legendY = padding + titleH + 16;
   ir.slices.forEach((slice, i) => {
-    const fill = PIE_PALETTE[i % PIE_PALETTE.length];
+    const fill = shades[i % shades.length];
     const pct = ((slice.value / total) * 100).toFixed(1);
     parts.push(`<rect x="${legendX}" y="${legendY - 10}" width="14" height="14" rx="2" fill="${fill}"/>`);
     parts.push(`<text x="${legendX + 22}" y="${legendY + 1}" font-size="12" fill="${common.text}">${escXml(slice.label)}</text>`);
@@ -1325,7 +1339,7 @@ export function buildPieSvg(ir: PieChartIR, options: BuildOptions = {}): string 
   });
 
   parts.push('</svg>');
-  return parts.join('');
+  return applyLook(parts.join(''), options.look);
 }
 
 // ── Quadrant chart ───────────────────────────────────────────────────────
@@ -1394,7 +1408,7 @@ export function buildQuadrantSvg(ir: QuadrantChartIR, options: BuildOptions = {}
   }
 
   parts.push('</svg>');
-  return parts.join('');
+  return applyLook(parts.join(''), options.look);
 }
 
 // ── Journey ──────────────────────────────────────────────────────────────
@@ -1462,7 +1476,7 @@ export function buildJourneySvg(ir: JourneyIR, options: BuildOptions = {}): stri
   });
 
   parts.push('</svg>');
-  return parts.join('');
+  return applyLook(parts.join(''), options.look);
 }
 
 // ── Architecture-beta ────────────────────────────────────────────────────
@@ -1503,12 +1517,12 @@ export function buildArchitectureSvg(ir: ArchitectureIR, options: BuildOptions =
 
   const filled = new Set(ir.nodes.map((n) => n.parent));
   const isGroup = (n: ArchitectureNode) => n.kind === 'group' && filled.has(n.id);
-  const groups = (parent: string | undefined, depth = 0): FlowchartIR['subgraphs'] =>
-    depth > ir.nodes.length
-      ? []
-      : ir.nodes
-          .filter((n) => isGroup(n) && n.parent === parent)
-          .map((n) => ({ id: n.id, label: n.label, subgraphs: groups(n.id, depth + 1) }));
+  // Ids may repeat or form a cycle; expand each group once.
+  const seen = new Set<string>();
+  const groups = (parent: string | undefined): FlowchartIR['subgraphs'] =>
+    ir.nodes
+      .filter((n) => isGroup(n) && n.parent === parent && !seen.has(n.id) && seen.add(n.id))
+      .map((n) => ({ id: n.id, label: n.label, subgraphs: groups(n.id) }));
   // `a:L -- R:b` puts b to the left of a, so lay that edge out from b to a.
   const flipped = ir.edges.map((e) => e.sourceSide === 'L' || (e.sourceSide !== 'R' && e.targetSide === 'R'));
   const flow: FlowchartIR = {
@@ -1523,7 +1537,7 @@ export function buildArchitectureSvg(ir: ArchitectureIR, options: BuildOptions =
   const nodeSizes = new Map(
     ir.nodes.map((n) => [n.id, { width: Math.max(SERVICE_W, Math.ceil(estimateTextWidth(n.label, 12)) + 24), height: SERVICE_H }]),
   );
-  const { nodePositions, edgeRoutes } = layoutFlowchart(flow, { nodeSizes, nodeSeparation: 40, rankSeparation: 70 });
+  const { nodePositions, edgeRoutes } = layoutFlowchart(flow, { rightAngles: options.look === 'technical', nodeSizes, nodeSeparation: 40, rankSeparation: 70 });
   const boxes = new Map([...nodePositions].map(([id, pos]) => [id, { ...pos, ...nodeSizes.get(id)! }]));
   const abs = new Map([...computeSubgraphBoxes(flow, boxes), ...boxes]);
   if (abs.size === 0) return svgOpen(0, 0, 100, 100, common.canvasBg) + '</svg>';
@@ -1583,7 +1597,7 @@ export function buildArchitectureSvg(ir: ArchitectureIR, options: BuildOptions =
   }
 
   parts.push('</svg>');
-  return parts.join('');
+  return applyLook(parts.join(''), options.look);
 }
 
 // ── C4 model ────────────────────────────────────────────────────────────
@@ -1662,12 +1676,12 @@ export function buildC4Svg(ir: C4IR, options: BuildOptions = {}): string {
   });
 
   // Boundaries become subgraphs, so outsiders are kept out of their frames.
-  const groups = (parent: string | undefined, depth = 0): FlowchartIR['subgraphs'] =>
-    depth > boundaries.length
-      ? []
-      : boundaries
-          .filter((b) => b.parent === parent)
-          .map((b) => ({ id: b.id, label: `${b.label} [${c4BadgeLabel(b.kind)}]`, subgraphs: groups(b.id, depth + 1) }));
+  // Ids may repeat or form a cycle; expand each boundary once.
+  const seen = new Set<string>();
+  const groups = (parent: string | undefined): FlowchartIR['subgraphs'] =>
+    boundaries
+      .filter((b) => b.parent === parent && !seen.has(b.id) && seen.add(b.id))
+      .map((b) => ({ id: b.id, label: `${b.label} [${c4BadgeLabel(b.kind)}]`, subgraphs: groups(b.id) }));
   const flow: FlowchartIR = {
     type: 'flowchart',
     direction: 'TB',
@@ -1680,7 +1694,7 @@ export function buildC4Svg(ir: C4IR, options: BuildOptions = {}): string {
     subgraphs: groups(undefined),
   };
   const nodeSizes = new Map(nonBoundary.map((e) => [e.id, { width: ELEM_W, height: ELEM_H }]));
-  const { nodePositions, edgeRoutes } = layoutFlowchart(flow, { nodeSizes, rankSeparation: 70 });
+  const { nodePositions, edgeRoutes } = layoutFlowchart(flow, { rightAngles: options.look === 'technical', nodeSizes, rankSeparation: 70 });
   const positions = new Map([...nodePositions].map(([id, pos]) => [id, { ...pos, width: ELEM_W, height: ELEM_H }]));
   const frames = computeSubgraphBoxes(flow, positions);
   if (positions.size === 0) return svgOpen(0, 0, 100, 100, common.canvasBg) + '</svg>';
@@ -1719,7 +1733,7 @@ export function buildC4Svg(ir: C4IR, options: BuildOptions = {}): string {
   }
 
   parts.push('</svg>');
-  return parts.join('');
+  return applyLook(parts.join(''), options.look);
 }
 
 function buildC4Element(el: C4Element, p: { x: number; y: number; width: number; height: number }, dark: boolean): string {
@@ -1916,7 +1930,7 @@ export function buildGitGraphSvg(ir: GitGraphIR, options: BuildOptions = {}): st
   }
 
   parts.push('</svg>');
-  return parts.join('');
+  return applyLook(parts.join(''), options.look);
 }
 
 // ── Helper: parse SVG string into element ───────────────────────────────

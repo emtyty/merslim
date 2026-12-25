@@ -26,6 +26,7 @@ export {
   erToSvg,
   mindmapToSvg,
 } from './utils/diagrams/convenience';
+export { DIAGRAM_LOOKS } from './utils/diagrams/look';
 export type { RenderResult, SvgOptions } from './utils/diagrams/convenience';
 export {
   buildFlowchartSvg,

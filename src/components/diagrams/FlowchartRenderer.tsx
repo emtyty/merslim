@@ -8,11 +8,11 @@ import { svgStringToElement } from '../../utils/diagrams/svgBuilders';
 
 type FlowchartRendererProps = RendererProps<'flowchart'>;
 
-export default function FlowchartRenderer({ ir, dark = false, handleRef }: FlowchartRendererProps) {
+export default function FlowchartRenderer({ ir, dark = false, look, handleRef }: FlowchartRendererProps) {
   const theme = getDiagramTheme(dark);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const svg = useMemo(() => flowchartToSvg(ir, { dark }), [ir, dark]);
+  const svg = useMemo(() => flowchartToSvg(ir, { dark, look }), [ir, dark, look]);
 
   useEffect(() => {
     if (!handleRef) return;

@@ -69,6 +69,13 @@ nav {
   gap: 4px;
 }
 
+.looks {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+.looks .nav-btn { text-align: center; text-transform: capitalize; }
+
 .nav-btn {
   font-size: 12px;
   padding: 6px 8px;

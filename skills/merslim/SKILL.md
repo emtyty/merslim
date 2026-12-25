@@ -32,10 +32,32 @@ which lines it could not read, so you can fix them before anyone sees the result
 | `merslim render file.mmd -o out.svg` | Draws; warnings go to stderr |
 | `merslim render file.mmd -o out.txt` | Draws as text |
 | `--dark` | Dark colors |
+| `--look sketch` | Hand-drawn, see below |
+| `--look technical` | Grayscale with right-angled lines, see below |
 | `--strict` | Writes nothing if there are warnings |
 | `-` as the file | Reads stdin |
 
 Exit codes: 0 ok, 1 could not read, parse or write, 2 wrong usage, 3 warnings (`check` or `--strict`).
+
+## Choosing a look
+
+| Look | Use for |
+|---|---|
+| `default` | Most diagrams: READMEs, docs, slides |
+| `sketch` | Drafts and ideas still open for discussion |
+| `technical` | Specs, papers and black-and-white print. Colors turn gray, so do not rely on them |
+
+Use `default` unless the user or the purpose calls for another. To fix the look
+in the source, so that every render uses it, put it in the frontmatter:
+
+```yaml
+---
+config:
+  look: sketch
+---
+```
+
+Looks change SVG only, not text output.
 
 ## Making it readable
 
@@ -214,5 +236,5 @@ gitGraph
 
 These give a warning, so leave them out: flowchart `click` and `linkStyle`,
 class `namespace` frames, parallel state regions (`--`). Mermaid themes and
-`%%{init}%%` settings have no effect; use `--dark`, `classDef` and `style`.
+`%%{init}%%` settings other than `look` have no effect; use `--dark`, `classDef` and `style`.
 Diagram types not shown above are not supported.

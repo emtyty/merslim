@@ -7,11 +7,11 @@ type TimelineRendererProps = RendererProps<'timeline'>;
 
 // On-screen rendering = export rendering. See GanttRenderer for the rationale.
 
-export default function TimelineRenderer({ ir, dark = false, handleRef }: TimelineRendererProps) {
+export default function TimelineRenderer({ ir, dark = false, look, handleRef }: TimelineRendererProps) {
   const theme = getDiagramTheme(dark);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const svg = useMemo(() => buildTimelineSvg(ir, { dark }), [ir, dark]);
+  const svg = useMemo(() => buildTimelineSvg(ir, { dark, look }), [ir, dark, look]);
 
   useEffect(() => {
     if (!handleRef) return;

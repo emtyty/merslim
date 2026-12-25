@@ -8,6 +8,7 @@
 // at runtime — registry consumers just shuttle data, not JSX. Renderer
 // implementations live alongside the React tree in components/diagrams/.
 
+import type { DiagramLook } from './look';
 import type { ComponentType, RefObject } from 'react';
 import type {
   ArchitectureIR,
@@ -78,6 +79,8 @@ export interface RendererProps<T extends DiagramType = DiagramType> {
   ir: IRForType<T>;
   /** Dark-mode flag; renderers honor it for color tokens. */
   dark?: boolean;
+  /** Drawing mode. Default: `default`. */
+  look?: DiagramLook;
   /** Ref the renderer will populate with a RendererHandle on mount. */
   handleRef?: RefObject<RendererHandle | null>;
 }

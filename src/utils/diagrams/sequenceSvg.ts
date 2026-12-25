@@ -3,6 +3,7 @@
 // Columns are spaced to fit the labels between them, so text is wrapped but
 // never cut off.
 
+import { applyLook } from './look';
 import { estimateTextWidth, wrapText } from './layout/flowchartGeometry';
 import { arrowDef, escXml, palette, svgOpen, tspans, type BuildOptions } from './svgBuilders';
 import type { SequenceIR, SequenceMessage, SequenceNote } from './types';
@@ -300,5 +301,5 @@ export function sequenceToSvg(ir: SequenceIR, options: BuildOptions = {}): strin
     });
   }
   parts.push('</svg>');
-  return parts.join('');
+  return applyLook(parts.join(''), options.look);
 }

@@ -202,8 +202,127 @@ function roundedPath(points: Point[]): string {
   return `${d} L ${n(last.x)} ${n(last.y)}`;
 }
 
-/** Route all edges of a diagram together, since they share ports. */
-export function routeEdges(requests: (RouteRequest | undefined)[]): (EdgeRoute | undefined)[] {
+// ── Right angles ─────────────────────────────────────────────────────────
+
+type Span = [from: number, to: number];
+
+interface Turn {
+  point: Point;
+  next: Point;
+  /** The gap between ranks the turn may move in. */
+  gap: Span;
+}
+
+/** Path of horizontal and vertical runs. Edges cross over to the next lane
+ *  only in the gaps between ranks, and turns sharing a gap are spread out so
+ *  that no two edges run on top of each other. */
+function rightAngledPaths(routes: { points: Point[]; label?: Point; horizontal: boolean }[], occupied: { boxes: BBox[]; labels: BBox[] }): Point[][] {
+  const turns: (Turn & { edge: number; at: number; horizontal: boolean })[] = [];
+  const spansOf = (horizontal: boolean): Span[] => {
+    const spans = [...occupied.boxes, ...occupied.labels]
+      .map((b): Span => (horizontal ? [b.x, b.x + b.width] : [b.y, b.y + b.height]))
+      .sort((a, b) => a[0] - b[0]);
+    const merged: Span[] = [];
+    for (const span of spans) {
+      const last = merged[merged.length - 1];
+      if (last && span[0] <= last[1]) last[1] = Math.max(last[1], span[1]);
+      else merged.push([...span]);
+    }
+    return merged;
+  };
+  const spans = new Map([true, false].map((h) => [h, spansOf(h)]));
+
+  const kept = routes.map(({ points, label, horizontal }, edge) => {
+    const u = horizontal ? 'x' : 'y';
+    const v = horizontal ? 'y' : 'x';
+    const blocked = spans.get(horizontal)!;
+    // Bends in a gap serve curves; here they would only add corners.
+    const stops = points.filter(
+      (p, i) => i === 0 || i === points.length - 1 || p === label || blocked.some(([a, b]) => p[u] > a && p[u] < b),
+    );
+    for (let i = 1; i < stops.length; i++) {
+      const [point, next] = [stops[i - 1], stops[i]];
+      if (Math.abs(point[v] - next[v]) < 1) continue;
+      const [lo, hi] = [Math.min(point[u], next[u]), Math.max(point[u], next[u])];
+      let gap: Span | undefined;
+      let from = lo;
+      for (const [a, b] of [...blocked, [Infinity, Infinity] as Span]) {
+        const to = Math.min(hi, a);
+        if (to - from > (gap ? gap[1] - gap[0] : 1)) gap = [from, to];
+        from = Math.max(from, b);
+      }
+      turns.push({ point, next, gap: gap ?? [lo, hi], edge, at: 0, horizontal });
+    }
+    return stops;
+  });
+
+  // Turns whose gaps overlap compete for the same strip.
+  const strips: (typeof turns)[] = [];
+  for (const turn of [...turns].sort((a, b) => a.gap[0] - b.gap[0])) {
+    const strip = strips.find(
+      (s) => s[0].horizontal === turn.horizontal && s.some((t) => Math.min(t.gap[1], turn.gap[1]) - Math.max(t.gap[0], turn.gap[0]) > 1),
+    );
+    if (strip) strip.push(turn);
+    else strips.push([turn]);
+  }
+  for (const strip of strips) {
+    const [u, v] = strip[0].horizontal ? (['x', 'y'] as const) : (['y', 'x'] as const);
+    // Lane before and after the turn, reading along the ranks.
+    const lanes = new Map(strip.map((t) => [t, t.point[u] <= t.next[u] ? [t.point[v], t.next[v]] : [t.next[v], t.point[v]]]));
+    // In this order, turns that go the same way do not cross each other.
+    const ordered = [...strip].sort((a, b) => {
+      const [a0, a1] = lanes.get(a)!;
+      const [b0, b1] = lanes.get(b)!;
+      const down = a1 > a0;
+      return down !== b1 > b0 ? (down ? -1 : 1) : down ? b0 - a0 || b1 - a1 : a0 - b0 || a1 - b1;
+    });
+    const trackOf = new Map<(typeof strip)[number], number>();
+    for (const turn of ordered) {
+      const lane = lanes.get(turn)!;
+      let track = 0;
+      for (const [other, taken] of trackOf) {
+        const o = lanes.get(other)!;
+        if (Math.max(...o) + 6 >= Math.min(...lane) && Math.min(...o) - 6 <= Math.max(...lane)) track = Math.max(track, taken + 1);
+      }
+      trackOf.set(turn, track);
+    }
+    const count = Math.max(...trackOf.values()) + 1;
+    for (const turn of strip) {
+      const [from, to] = turn.gap;
+      turn.at = from + ((to - from) * (trackOf.get(turn)! + 1)) / (count + 1);
+    }
+  }
+
+  return kept.map((stops, edge) => {
+    const { horizontal } = routes[edge];
+    const mine = turns.filter((t) => t.edge === edge);
+    const out = [stops[0]];
+    for (let i = 1; i < stops.length; i++) {
+      const turn = mine.find((t) => t.point === stops[i - 1] && t.next === stops[i]);
+      if (turn) {
+        out.push(horizontal ? { x: turn.at, y: turn.point.y } : { x: turn.point.x, y: turn.at });
+        out.push(horizontal ? { x: turn.at, y: turn.next.y } : { x: turn.next.x, y: turn.at });
+      }
+      out.push(stops[i]);
+    }
+    return out;
+  });
+}
+
+const polyline = (points: Point[]) => points.map((p, i) => `${i ? 'L' : 'M'} ${n(p.x)} ${n(p.y)}`).join(' ');
+
+function squareLoop(req: RouteRequest): EdgeRoute {
+  const loop = selfLoop(req);
+  const [a, out, b] = loop.points;
+  const corners = req.horizontal
+    ? [a, { x: a.x, y: out.y }, { x: b.x, y: out.y }, b]
+    : [a, { x: out.x, y: a.y }, { x: out.x, y: b.y }, b];
+  return { ...loop, d: polyline(corners), points: corners };
+}
+
+/** Route all edges of a diagram together, since they share ports. Given
+ *  `obstacles` (all node boxes), edges run at right angles between them. */
+export function routeEdges(requests: (RouteRequest | undefined)[], obstacles?: BBox[]): (EdgeRoute | undefined)[] {
   const ports: Port[] = [];
   const plans = requests.map((req) => {
     if (!req || req.source.box === req.target.box) return null;
@@ -221,10 +340,11 @@ export function routeEdges(requests: (RouteRequest | undefined)[]): (EdgeRoute |
   });
   placePorts(ports);
 
-  return requests.map((req, i) => {
+  const squared: { route: EdgeRoute; points: Point[]; label?: Point; horizontal: boolean }[] = [];
+  const routes = requests.map((req, i): EdgeRoute | undefined => {
     if (!req) return undefined;
     const plan = plans[i];
-    if (!plan) return selfLoop(req);
+    if (!plan) return obstacles ? squareLoop(req) : selfLoop(req);
     const axis = req.horizontal ? 'x' : 'y';
     const first = plan.start.point;
     const last = plan.end.point;
@@ -245,10 +365,29 @@ export function routeEdges(requests: (RouteRequest | undefined)[]): (EdgeRoute |
       alongAxis(plan.end.side) &&
       points.every((p, k) => k === 0 || (p[axis] - points[k - 1][axis]) * direction > 0);
     const middle = points.length > 2 ? points[Math.floor(points.length / 2)] : { x: (first.x + last.x) / 2, y: (first.y + last.y) / 2 };
-    return {
+    const route = {
       d: steady ? monotonePath(points, req.horizontal) : roundedPath(points),
       points,
       label: req.label ?? middle,
     };
+    if (obstacles) {
+      const label = req.label && points.find((p) => Math.hypot(p.x - req.label!.x, p.y - req.label!.y) < 2);
+      squared.push({ route, points, label, horizontal: req.horizontal });
+    }
+    return route;
   });
+
+  if (obstacles) {
+    const labels = requests.flatMap((req) => {
+      const size = req?.labelSize;
+      if (!req?.label || !size?.width) return [];
+      return [{ x: req.label.x - size.width / 2, y: req.label.y - size.height / 2, ...size }];
+    });
+    const paths = rightAngledPaths(squared, { boxes: obstacles, labels });
+    squared.forEach(({ route }, i) => {
+      route.points = paths[i];
+      route.d = polyline(paths[i]);
+    });
+  }
+  return routes;
 }

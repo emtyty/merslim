@@ -6,6 +6,7 @@
 //
 // Flowcharts live in ./flowchartParser.ts.
 
+import { parseLook, type DiagramLook } from './look';
 import { parseFlowchart } from './flowchartParser';
 import { decodeEntities, noWarn, quoteSource, stripQuotes, warnUnknown, type Warn } from './parserShared';
 import type {
@@ -92,10 +93,11 @@ export async function detectDiagramType(source: string): Promise<RecognizedDiagr
 
 /** Blank out the BOM, `--- frontmatter ---` and `%%{init}%%` blocks. Lines are
  *  emptied rather than removed so warnings keep their line numbers. */
-function blankPreamble(source: string): { text: string; title?: string } {
+function blankPreamble(source: string): { text: string; title?: string; look?: DiagramLook } {
   let text = source.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
   const blank = (part: string) => part.replace(/[^\n]+/g, '');
   let title: string | undefined;
+  let look: DiagramLook | undefined;
 
   const lines = text.split('\n');
   const first = lines.findIndex((l) => l.trim() !== '');
@@ -105,13 +107,24 @@ function blankPreamble(source: string): { text: string; title?: string } {
       for (let i = first; i <= close; i++) {
         const m = lines[i].match(/^title:\s*(\S.*)$/);
         if (m) title = stripQuotes(m[1].trim());
+        const l = lines[i].match(/^\s*look:\s*["']?(\w+)/);
+        if (l) look = parseLook(l[1]);
         lines[i] = '';
       }
       text = lines.join('\n');
     }
   }
-  if (text.includes('%%{')) text = text.replace(/%%\{[^]*?\}%%/g, blank);
-  return { text, title };
+  if (text.includes('%%{')) {
+    text = text.replace(/%%\{[^]*?\}%%/g, (part) => {
+      const l = part.match(/["']?\blook["']?\s*:\s*["'](\w+)/);
+      if (l) look = parseLook(l[1]) ?? look;
+      return blank(part);
+    });
+  }
+  // The line patterns below backtrack over whitespace, so cap it. Indentation
+  // is kept: it carries the levels of a mindmap.
+  text = text.replace(/(?<=\S)[^\S\n]{9,}/g, ' ');
+  return { text, title, look };
 }
 
 // ── Public API ───────────────────────────────────────────────────────────
@@ -175,13 +188,13 @@ export async function parseToIR(source: string): Promise<ParseResult> {
     return { ok: false, source, error: 'Unrecognized diagram type' };
   }
   try {
-    const { text, title } = blankPreamble(source);
+    const { text, title, look } = blankPreamble(source);
     const warnings: ParseWarning[] = [];
     const ir: DiagramIR = PARSERS[type](text, (line, message) => warnings.push({ line: line + 1, message }));
     if (isEmptyIR(ir)) warnings.push({ line: 1, message: 'The diagram is empty: nothing to draw was found' });
     warnings.sort((a, b) => a.line - b.line);
 
-    const result: ParseResult = { ok: true, type, ir, warnings };
+    const result: ParseResult = { ok: true, type, ir, warnings, ...(look && { look }) };
     if (title) {
       if (TITLED_TYPES.has(type)) (ir as { title?: string }).title ??= title;
       else result.title = title;

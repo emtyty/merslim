@@ -8,11 +8,11 @@ import { svgStringToElement } from '../../utils/diagrams/svgBuilders';
 
 type ERRendererProps = RendererProps<'er'>;
 
-export default function ERRenderer({ ir, dark = false, handleRef }: ERRendererProps) {
+export default function ERRenderer({ ir, dark = false, look, handleRef }: ERRendererProps) {
   const theme = getDiagramTheme(dark);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const svg = useMemo(() => erToSvg(ir, { dark }), [ir, dark]);
+  const svg = useMemo(() => erToSvg(ir, { dark, look }), [ir, dark, look]);
 
   useEffect(() => {
     if (!handleRef) return;

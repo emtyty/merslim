@@ -246,6 +246,32 @@ the 14 renderers are also exported directly and can be mounted as standalone
 components — `<FlowchartRenderer ir={ir} dark={dark}/>`, `<PieRenderer/>`,
 `<SequenceRenderer/>`, etc.
 
+## Looks
+
+Every diagram type can be drawn in three ways. All of them work with `dark`.
+
+| `look` | Style | Good for |
+|---|---|---|
+| `default` | Soft colors, rounded corners, curved edges | Docs, READMEs, slides |
+| `sketch` | Hand-drawn lines and lettering | Drafts, brainstorming |
+| `technical` | Grayscale, square corners, right-angled edges | Specs, papers, black-and-white print |
+
+```tsx
+<DiagramRenderer source={source} look="sketch" />
+```
+
+```ts
+await renderDiagram(source, { look: 'technical' });
+```
+
+On the command line it is `--look sketch`. The source can also choose, with
+`config: look:` in its frontmatter or `%%{init: {"look": "sketch"}}%%`; an
+explicit option wins. Mermaid's `handDrawn` and `classic` are accepted as
+`sketch` and `default`.
+
+`sketch` uses a handwriting font if the viewer has one (Comic Neue, Chalkboard
+or Comic Sans) and a plain one otherwise. No font is embedded.
+
 ## Dark mode
 
 Pass a `dark` prop to `<DiagramRenderer/>`, or use the helper to track a `.dark` class on `<html>`:
@@ -263,15 +289,15 @@ useEffect(() => watchDarkMode(setDark), []);
 
 | Export | Purpose |
 |---|---|
-| `<DiagramRenderer source dark handleRef onError/>` | Parses a source string, dispatches to the matching renderer, exposes a `RendererHandle` ref. |
+| `<DiagramRenderer source dark look handleRef onError/>` | Parses a source string, dispatches to the matching renderer, exposes a `RendererHandle` ref. |
 | `<DiagramExportToolbar source asciiSource filenameBase pngScale .../>` | Copy/download toolbar — 4 buttons by default (SVG/PNG copy + download), plus 2 more (ASCII copy + `.txt` download) when `asciiSource` is supplied. |
-| `<FlowchartRenderer/>` `<SequenceRenderer/>` `<ERRenderer/>` `<ClassRenderer/>` `<StateRenderer/>` `<GanttRenderer/>` `<TimelineRenderer/>` `<PieRenderer/>` `<QuadrantRenderer/>` `<JourneyRenderer/>` `<MindmapRenderer/>` `<ArchitectureRenderer/>` `<C4Renderer/>` `<GitGraphRenderer/>` | Direct-mount renderer per diagram type. Same `RendererProps<T>` signature: `{ ir, dark, handleRef }`. Use these when you already have an IR. |
+| `<FlowchartRenderer/>` `<SequenceRenderer/>` `<ERRenderer/>` `<ClassRenderer/>` `<StateRenderer/>` `<GanttRenderer/>` `<TimelineRenderer/>` `<PieRenderer/>` `<QuadrantRenderer/>` `<JourneyRenderer/>` `<MindmapRenderer/>` `<ArchitectureRenderer/>` `<C4Renderer/>` `<GitGraphRenderer/>` | Direct-mount renderer per diagram type. Same `RendererProps<T>` signature: `{ ir, dark, look, handleRef }`. Use these when you already have an IR. |
 
 ### Parser / IR
 
 | Export | Type | Purpose |
 |---|---|---|
-| `parseToIR(source)` | `(string) => Promise<ParseResult>` | Mermaid syntax → typed IR. On success, narrows to `{ ok: true, type: DiagramType, ir: DiagramIR, warnings: ParseWarning[], title?: string }`. |
+| `parseToIR(source)` | `(string) => Promise<ParseResult>` | Mermaid syntax → typed IR. On success, narrows to `{ ok: true, type: DiagramType, ir: DiagramIR, warnings: ParseWarning[], title?: string, look?: DiagramLook }`. |
 | `detectDiagramType(source)` | `(string) => Promise<RecognizedDiagramType \| null>` | Lightweight first-line check. Returns `null` for empty input, `'unsupported'` for unrecognized headers. |
 
 ### Builders (headless)
@@ -292,7 +318,7 @@ Plus the chart-shaped diagrams which never need positions:
 `buildPieSvg`, `buildQuadrantSvg`, `buildJourneySvg`, `buildGanttSvg`,
 `buildTimelineSvg`, `buildArchitectureSvg`, `buildC4Svg`, `buildGitGraphSvg`.
 
-All builders take a final `{ dark, padding }` options object and return a
+All builders take a final `{ dark, look, padding }` options object and return a
 self-contained SVG string with `role="img"` and an `aria-label`.
 
 ### ASCII builders (headless)

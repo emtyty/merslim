@@ -1,6 +1,7 @@
 // The mermaid people and LLMs actually write: exact results, not just "parses".
 
 import { describe, expect, it } from 'vitest';
+import { renderDiagram } from '../src/utils/diagrams/convenience';
 import { parseToIR } from '../src/utils/diagrams/parser';
 import type { ClassDiagramIR, DiagramIR, ERDiagramIR, FlowchartIR, GanttDiagramIR, SequenceIR, StateDiagramIR } from '../src/utils/diagrams/types';
 
@@ -213,15 +214,27 @@ describe('other diagram types', () => {
 });
 
 describe('hostile input', () => {
+  const pad = ' '.repeat(20_000);
+  const nest = (n: number, open: string, inner: string) => `${`${open} {\n`.repeat(n)}${inner}\n${'}\n'.repeat(n)}`;
   it.each([
-    ['dashes', `A ${'-'.repeat(50_000)}`],
-    ['quotes', '"\n'.repeat(20_000)],
-    ['brackets', `A${'['.repeat(20_000)}`],
-    ['spaces', `class A${' '.repeat(50_000)}!`],
-    ['directives', '%%{'.repeat(5_000)],
-  ])('stays fast on many %s', async (_name, body) => {
+    ['dashes', `flowchart LR\nA ${'-'.repeat(50_000)}`],
+    ['quotes', `flowchart LR\n${'"\n'.repeat(20_000)}`],
+    ['brackets', `flowchart LR\nA${'['.repeat(20_000)}`],
+    ['directives', `flowchart LR\n${'%%{'.repeat(5_000)}`],
+    ['spaces in a class', `classDiagram\nclass A${pad}!`],
+    ['spaces in a method', `classDiagram\nclass A {\nfoo()${pad}(\n}`],
+    ['spaces in a relation', `classDiagram\nA --> B${pad}!`],
+    ['spaces in a state', `stateDiagram-v2\nstate A${pad}!`],
+    ['spaces in an entity', `erDiagram\nA${pad}!`],
+    ['spaces in a relation of entities', `erDiagram\nA ||--o{ B${pad}!`],
+    ['spaces in a task', `gantt\nA${pad}!`],
+    ['spaces in a call', `C4Context\nPerson(a)${pad}!`],
+    ['boundaries sharing an id', `C4Context\n${nest(40, 'Boundary(b, "B")', 'Person(p, "P")')}`],
+    ['sibling boundaries sharing an id', `C4Context\n${'Boundary(b, "B") {\nBoundary(c, "C") {\n}\n}\n'.repeat(40)}`],
+    ['groups inside themselves', `architecture-beta\n${'group g(cloud)[G] in g\n'.repeat(40)}service s(server)[S] in g`],
+  ])('stays fast on many %s', async (_name, source) => {
     const start = performance.now();
-    await parseToIR(`flowchart LR\n${body}`);
+    await renderDiagram(source);
     expect(performance.now() - start).toBeLessThan(1500);
   });
 });

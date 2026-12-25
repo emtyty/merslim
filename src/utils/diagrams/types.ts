@@ -14,6 +14,10 @@
 // can produce a ParsedSchema by any means (their own SQL parser, an ORM
 // introspector, hand-built JSON, etc.) and feed it to <DiagramRenderer/>.
 
+import type { DiagramLook } from './look';
+
+export type { DiagramLook };
+
 export interface DbColumn {
   name: string;
   type: string;
@@ -564,6 +568,8 @@ export interface ParseSuccess {
   /** `title:` from the frontmatter, for diagram types without a title of
    *  their own. Types that have one carry it in the IR instead. */
   title?: string;
+  /** `look:` from the frontmatter or an `%%{init}%%` block. */
+  look?: DiagramLook;
 }
 
 export interface ParseFailure {

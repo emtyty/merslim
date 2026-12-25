@@ -13,7 +13,7 @@ import {
   type RendererHandle,
   type RendererProps,
 } from '../../utils/diagrams/registry';
-import type { DiagramIR, DiagramType, ParseResult } from '../../utils/diagrams/types';
+import type { DiagramIR, DiagramLook, DiagramType, ParseResult } from '../../utils/diagrams/types';
 
 // Cache lazy-loaded renderer components by diagram type so React.lazy is
 // invoked exactly once per type, not every render.
@@ -34,6 +34,8 @@ interface DiagramRendererProps {
   source: string;
   /** Dark-mode flag; threaded through to the underlying renderer. */
   dark?: boolean;
+  /** Drawing mode. Default: what the source asks for, else `default`. */
+  look?: DiagramLook;
   /** Ref to populate with a RendererHandle so the export toolbar can grab the SVG. */
   handleRef?: RefObject<RendererHandle | null>;
   /** Optional `onError` for parse / render failures. */
@@ -47,7 +49,7 @@ interface DiagramRendererProps {
  * Every diagram type the registry knows about renders natively — there is
  * no mermaid fallback. Unrecognized sources surface a clear error.
  */
-export default function DiagramRenderer({ source, dark, handleRef, onError }: DiagramRendererProps) {
+export default function DiagramRenderer({ source, dark, look, handleRef, onError }: DiagramRendererProps) {
   const [parsed, setParsed] = useState<ParseResult | null>(null);
 
   useEffect(() => {
@@ -88,7 +90,7 @@ export default function DiagramRenderer({ source, dark, handleRef, onError }: Di
   const Component = lazyRenderer;
   return (
     <Suspense fallback={<div className="my-4 text-slate-400 text-xs italic">Loading renderer…</div>}>
-      <Component ir={ir} dark={dark} handleRef={handleRef} />
+      <Component ir={ir} dark={dark} look={look ?? parsed.look} handleRef={handleRef} />
     </Suspense>
   );
 }

@@ -8,11 +8,11 @@ import { svgStringToElement } from '../../utils/diagrams/svgBuilders';
 
 type ClassRendererProps = RendererProps<'class'>;
 
-export default function ClassRenderer({ ir, dark = false, handleRef }: ClassRendererProps) {
+export default function ClassRenderer({ ir, dark = false, look, handleRef }: ClassRendererProps) {
   const theme = getDiagramTheme(dark);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const svg = useMemo(() => classToSvg(ir, { dark }), [ir, dark]);
+  const svg = useMemo(() => classToSvg(ir, { dark, look }), [ir, dark, look]);
 
   useEffect(() => {
     if (!handleRef) return;
