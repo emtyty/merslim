@@ -118,15 +118,21 @@ export interface FlatSubgraph {
   parent?: string;
 }
 
-/** Flatten nested subgraphs, parents before their children. */
+/** Flatten nested subgraphs, parents before their children. A repeated id is
+ *  kept only once, so a subgraph can never end up as its own ancestor. */
 export function flattenSubgraphs(
   subgraphs: SubgraphIR[] | undefined,
   parent?: string,
+  seen = new Set<string>(),
 ): FlatSubgraph[] {
-  return (subgraphs ?? []).flatMap((sg) => [
-    { id: sg.id, label: sg.label, parent },
-    ...flattenSubgraphs(sg.subgraphs, sg.id),
-  ]);
+  return (subgraphs ?? []).flatMap((sg) => {
+    if (seen.has(sg.id)) return [];
+    seen.add(sg.id);
+    return [
+      { id: sg.id, label: sg.label, parent },
+      ...flattenSubgraphs(sg.subgraphs, sg.id, seen),
+    ];
+  });
 }
 
 /** Frame width needed to show the title on one line. */

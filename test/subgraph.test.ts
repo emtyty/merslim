@@ -11,7 +11,7 @@ import {
   type BBox,
 } from '../src/utils/diagrams/layout/flowchartGeometry';
 import { parseFlowchart } from '../src/utils/diagrams/parser';
-import type { FlowchartIR, NodeIR, NodeKind } from '../src/utils/diagrams/types';
+import type { FlowchartIR, NodeIR, NodeKind, SubgraphIR } from '../src/utils/diagrams/types';
 
 const FAN_LABEL = 'DOMAIN - SỬA 4 file: hàm đổi ngày, TenantSetting, interface, mã lỗi';
 
@@ -109,6 +109,41 @@ describe('subgraph parsing', () => {
         API[Gateway] --> B
       end`);
     expect(ir.nodes.map((n) => n.label)).toEqual(['Gateway', 'B']);
+    expect(frameCount(flowchartToSvg(ir))).toBe(1);
+  });
+});
+
+describe('hostile subgraph input', () => {
+  it('parses long whitespace runs in linear time', () => {
+    const start = performance.now();
+    parseFlowchart(`flowchart LR\nsubgraph${' '.repeat(50_000)}\u2028x\nend`);
+    parseFlowchart(`flowchart LR\nsubgraph a${' '.repeat(50_000)}x\nend`);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
+  it('renames a subgraph without clashing with an existing id', () => {
+    const ir = parseFlowchart(`flowchart LR
+      subgraph API
+        subgraph API#group
+          API[Gateway]
+        end
+      end`);
+    const ids = flattenSubgraphs(ir.subgraphs).map((sg) => sg.id);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
+    expect(frameCount(flowchartToSvg(ir))).toBe(2);
+  });
+
+  it('survives a hand-built IR where a subgraph contains itself', () => {
+    const sg: SubgraphIR = { id: 'a', label: 'A' };
+    sg.subgraphs = [sg];
+    const ir: FlowchartIR = {
+      type: 'flowchart',
+      direction: 'LR',
+      nodes: [{ id: 'n', label: 'N', kind: 'plain', subgraph: 'a' }],
+      edges: [],
+      subgraphs: [sg],
+    };
     expect(frameCount(flowchartToSvg(ir))).toBe(1);
   });
 });
