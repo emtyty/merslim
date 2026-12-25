@@ -1,38 +1,12 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { layoutFlowchart, type NodeSize } from '../../utils/diagrams/layout/dagreLayout';
+import { layoutFlowchart } from '../../utils/diagrams/layout/dagreLayout';
 import type { RendererProps, RendererHandle } from '../../utils/diagrams/registry';
 import { getDiagramTheme } from './shared/theme';
-import { buildFlowchartSvg, splitOnBr, svgStringToElement } from '../../utils/diagrams/svgBuilders';
+import { buildFlowchartSvg, svgStringToElement } from '../../utils/diagrams/svgBuilders';
 
 // SVG-first rendering. The same builder produces both the on-screen view
 // and the SVG/PNG download — guaranteed WYSIWYG by construction. Drops
 // the ReactFlow runtime for flowcharts; dagre is still used for layout.
-
-const NODE_SIZE = {
-  circle: { width: 84, height: 84 },
-  icon: { width: 100, height: 96 },
-  subroutine: { width: 220, height: 64 },
-} as const;
-
-function rectSize(label: string): NodeSize {
-  const segs = splitOnBr(label);
-  const maxLen = Math.max(...segs.map((s) => s.length));
-  const wrapLines = segs.reduce((acc, s) => acc + Math.max(1, Math.ceil(s.length / 24)), 0);
-  return {
-    width: Math.max(160, Math.min(320, maxLen * 8 + 40)),
-    height: 48 + (wrapLines - 1) * 18,
-  };
-}
-
-function diamondSize(label: string): NodeSize {
-  const segs = splitOnBr(label);
-  const maxLen = Math.max(...segs.map((s) => s.length));
-  const wrapLines = segs.reduce((acc, s) => acc + Math.max(1, Math.ceil(s.length / 16)), 0);
-  return {
-    width: Math.max(140, Math.min(280, maxLen * 11 + 60)),
-    height: Math.max(96, Math.min(160, wrapLines * 32 + 64)),
-  };
-}
 
 type FlowchartRendererProps = RendererProps<'flowchart'>;
 
@@ -41,15 +15,7 @@ export default function FlowchartRenderer({ ir, dark = false, handleRef }: Flowc
   const containerRef = useRef<HTMLDivElement>(null);
 
   const svg = useMemo(() => {
-    const sizes = new Map<string, NodeSize>();
-    for (const n of ir.nodes) {
-      if (n.kind === 'user' || n.kind === 'start' || n.kind === 'end') sizes.set(n.id, NODE_SIZE.circle);
-      else if (n.kind === 'icon') sizes.set(n.id, NODE_SIZE.icon);
-      else if (n.kind === 'decision') sizes.set(n.id, diamondSize(n.label));
-      else if (n.kind === 'queue') sizes.set(n.id, NODE_SIZE.subroutine);
-      else sizes.set(n.id, rectSize(n.label));
-    }
-    const layout = layoutFlowchart(ir, { nodeSizes: sizes });
+    const layout = layoutFlowchart(ir);
     return buildFlowchartSvg(ir, layout.nodePositions, { dark });
   }, [ir, dark]);
 

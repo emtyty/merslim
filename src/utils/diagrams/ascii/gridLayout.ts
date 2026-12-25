@@ -57,6 +57,7 @@ export function layoutFlowchartAscii(
     nodeSeparation: 2,
     rankSeparation: 4,
     margin: 1,
+    subgraphFrames: false,
   });
 
   const positions = new Map<string, GridBoxPosition>();

@@ -39,6 +39,19 @@ import type {
   TimelineIR,
 } from './types';
 import dagre from 'dagre';
+import {
+  FLOW_WRAP,
+  SUBGRAPH_PADDING,
+  SUBGRAPH_TITLE_FONT_SIZE,
+  computeSubgraphBoxes,
+  flattenSubgraphs,
+  flowchartNodeSize,
+  splitOnBr,
+  wrapText,
+  type BBox,
+} from './layout/flowchartGeometry';
+
+export { splitOnBr };
 
 // ── XML escaping ────────────────────────────────────────────────────────
 
@@ -100,6 +113,9 @@ interface PaletteCommon {
   text: string;
   subtle: string;
   border: string;
+  subgraphBg: string;
+  subgraphBorder: string;
+  subgraphLabel: string;
 }
 const LIGHT_COMMON: PaletteCommon = {
   canvasBg: '#ffffff',
@@ -109,6 +125,9 @@ const LIGHT_COMMON: PaletteCommon = {
   text: '#1e293b',
   subtle: '#64748b',
   border: '#cbd5e1',
+  subgraphBg: 'rgba(241, 245, 249, 0.5)',
+  subgraphBorder: '#cbd5e1',
+  subgraphLabel: '#475569',
 };
 const DARK_COMMON: PaletteCommon = {
   canvasBg: '#0f172a',
@@ -118,6 +137,9 @@ const DARK_COMMON: PaletteCommon = {
   text: '#e2e8f0',
   subtle: '#94a3b8',
   border: '#475569',
+  subgraphBg: 'rgba(30, 41, 59, 0.5)',
+  subgraphBorder: '#475569',
+  subgraphLabel: '#94a3b8',
 };
 
 function palette(dark: boolean) {
@@ -132,31 +154,6 @@ const MONO_FAMILY = '"Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace
 
 // ── Sizing helpers (kept in sync with renderers) ────────────────────────
 
-function flowchartNodeSize(node: NodeIR): { width: number; height: number } {
-  if (node.kind === 'user' || node.kind === 'start' || node.kind === 'end') {
-    return { width: 84, height: 84 };
-  }
-  if (node.kind === 'icon') return { width: 100, height: 96 };
-  if (node.kind === 'decision') {
-    const segs = splitOnBr(node.label);
-    const maxLen = Math.max(...segs.map((s) => s.length));
-    const wrapLines = segs.reduce((acc, s) => acc + Math.max(1, Math.ceil(s.length / 16)), 0);
-    return {
-      width: Math.max(140, Math.min(280, maxLen * 11 + 60)),
-      height: Math.max(96, Math.min(160, wrapLines * 32 + 64)),
-    };
-  }
-  if (node.kind === 'queue') return { width: 220, height: 64 };
-  // rect (default)
-  const segs = splitOnBr(node.label);
-  const maxLen = Math.max(...segs.map((s) => s.length));
-  const wrapLines = segs.reduce((acc, s) => acc + Math.max(1, Math.ceil(s.length / 24)), 0);
-  return {
-    width: Math.max(160, Math.min(320, maxLen * 8 + 40)),
-    height: 48 + (wrapLines - 1) * 18,
-  };
-}
-
 function stateNodeSize(s: StateNode): { width: number; height: number } {
   if (s.kind === 'start' || s.kind === 'end') return { width: 24, height: 24 };
   const segs = splitOnBr(s.label || s.id);
@@ -167,43 +164,6 @@ function stateNodeSize(s: StateNode): { width: number; height: number } {
   };
 }
 
-// Mermaid-style hard line break. Recognised in labels everywhere text is
-// rendered through wrapText/tspans.
-const BR_REGEX = /<br\s*\/?>/gi;
-
-/** Split a label on `<br>` / `<br/>` (case-insensitive) into hard-break
- *  segments. The `<br>` tokens themselves are removed. Exported so layout
- *  helpers in renderer components can size boxes consistently. */
-export function splitOnBr(text: string): string[] {
-  return text.split(BR_REGEX);
-}
-
-// Wrap text to multiple `<tspan>` lines for readability inside boxes.
-// Honours `<br/>` as a hard line break; within each segment, word-wraps
-// when the segment exceeds maxChars.
-function wrapText(text: string, maxChars: number): string[] {
-  const segments = splitOnBr(text);
-  const out: string[] = [];
-  for (const seg of segments) {
-    if (seg.length <= maxChars) {
-      out.push(seg);
-      continue;
-    }
-    const words = seg.split(/\s+/);
-    let line = '';
-    for (const w of words) {
-      if ((line + ' ' + w).trim().length > maxChars && line) {
-        out.push(line);
-        line = w;
-      } else {
-        line = (line + ' ' + w).trim();
-      }
-    }
-    if (line) out.push(line);
-  }
-  return out;
-}
-
 function tspans(lines: string[], x: number, lineHeight: number): string {
   return lines
     .map((l, i) => `<tspan x="${x}" dy="${i === 0 ? 0 : lineHeight}">${escXml(l)}</tspan>`)
@@ -211,8 +171,6 @@ function tspans(lines: string[], x: number, lineHeight: number): string {
 }
 
 // ── Edge geometry ───────────────────────────────────────────────────────
-
-interface BBox { x: number; y: number; width: number; height: number; }
 
 function attachPoint(box: BBox, towards: { x: number; y: number }): { x: number; y: number } {
   const cx = box.x + box.width / 2;
@@ -274,8 +232,10 @@ export function buildFlowchartSvg(
 
   if (boxes.size === 0) return svgOpen(0, 0, 100, 100, common.canvasBg) + '</svg>';
 
+  const frames = computeSubgraphBoxes(ir, boxes);
+
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const b of boxes.values()) {
+  for (const b of [...boxes.values(), ...frames.values()]) {
     minX = Math.min(minX, b.x);
     minY = Math.min(minY, b.y);
     maxX = Math.max(maxX, b.x + b.width);
@@ -289,10 +249,17 @@ export function buildFlowchartSvg(
   parts.push(svgOpen(minX, minY, width, height, common.canvasBg, 'Flowchart diagram'));
   parts.push(`<defs>${arrowDef('arr', common.edgeColor)}</defs>`);
 
+  // Subgraph frames — behind everything else, outer frames before inner ones
+  for (const sg of flattenSubgraphs(ir.subgraphs)) {
+    const frame = frames.get(sg.id);
+    if (frame) parts.push(buildSubgraphFrame(sg.label, frame, common));
+  }
+
   // Edges
   for (const e of ir.edges) {
-    const a = boxes.get(e.source);
-    const b = boxes.get(e.target);
+    // An endpoint may be a subgraph id, in which case the edge meets its frame.
+    const a = boxes.get(e.source) ?? frames.get(e.source);
+    const b = boxes.get(e.target) ?? frames.get(e.target);
     if (!a || !b) continue;
     parts.push(buildEdgePath(a, b, e, common));
   }
@@ -306,6 +273,14 @@ export function buildFlowchartSvg(
 
   parts.push('</svg>');
   return parts.join('');
+}
+
+function buildSubgraphFrame(label: string, box: BBox, common: PaletteCommon): string {
+  const title = splitOnBr(label).join(' ');
+  return (
+    `<rect class="subgraph" x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" rx="12" fill="${common.subgraphBg}" stroke="${common.subgraphBorder}" stroke-width="1.5"/>` +
+    `<text x="${box.x + SUBGRAPH_PADDING}" y="${box.y + 22}" font-size="${SUBGRAPH_TITLE_FONT_SIZE}" font-weight="600" fill="${common.subgraphLabel}">${escXml(title)}</text>`
+  );
 }
 
 function buildEdgePath(a: BBox, b: BBox, edge: EdgeIR, common: PaletteCommon): string {
@@ -346,7 +321,7 @@ function buildFlowNode(node: NodeIR, box: BBox, c: KindColors): string {
   if (node.kind === 'decision') {
     const left = box.x, right = box.x + box.width, top = box.y, bottom = box.y + box.height;
     const points = `${cx},${top} ${right},${cy} ${cx},${bottom} ${left},${cy}`;
-    const lines = wrapText(node.label, 18);
+    const lines = wrapText(node.label, FLOW_WRAP.decision);
     return (
       `<polygon points="${points}" fill="${c.bodyBg}" stroke="${c.accent}" stroke-width="1.5"/>` +
       `<text x="${cx}" y="${cy - (lines.length - 1) * 7}" text-anchor="middle" font-size="12" font-weight="600" fill="${c.text}">${tspans(lines, cx, 14)}</text>`
@@ -361,7 +336,7 @@ function buildFlowNode(node: NodeIR, box: BBox, c: KindColors): string {
     const bottom = box.y + box.height;
     const path = `M ${box.x} ${top + ry} A ${rx} ${ry} 0 0 0 ${box.x + box.width} ${top + ry} L ${box.x + box.width} ${bottom - ry} A ${rx} ${ry} 0 0 1 ${box.x} ${bottom - ry} Z`;
     const ellipse = `<ellipse cx="${cx}" cy="${top + ry}" rx="${rx}" ry="${ry}" fill="none" stroke="${c.accent}" stroke-width="2"/>`;
-    const lines = wrapText(node.label, 24);
+    const lines = wrapText(node.label, FLOW_WRAP.rect);
     return (
       `<path d="${path}" fill="${c.bodyBg}" stroke="${c.border}" stroke-width="1"/>` +
       ellipse +
@@ -371,7 +346,7 @@ function buildFlowNode(node: NodeIR, box: BBox, c: KindColors): string {
 
   if (node.kind === 'user' || node.kind === 'start' || node.kind === 'end') {
     const r = Math.min(box.width, box.height) / 2;
-    const lines = wrapText(node.label, 12);
+    const lines = wrapText(node.label, FLOW_WRAP.circle);
     return (
       `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${c.bodyBg}" stroke="${c.accent}" stroke-width="2"/>` +
       `<text x="${cx}" y="${cy + 4 - (lines.length - 1) * 7}" text-anchor="middle" font-size="12" font-weight="600" fill="${c.text}">${tspans(lines, cx, 14)}</text>`
@@ -380,7 +355,7 @@ function buildFlowNode(node: NodeIR, box: BBox, c: KindColors): string {
 
   if (node.kind === 'queue') {
     // double-rect (subroutine)
-    const lines = wrapText(node.label, 24);
+    const lines = wrapText(node.label, FLOW_WRAP.rect);
     return (
       `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" rx="8" fill="${c.bodyBg}" stroke="${c.accent}" stroke-width="1"/>` +
       `<rect x="${box.x + 4}" y="${box.y + 4}" width="${box.width - 8}" height="${box.height - 8}" rx="5" fill="none" stroke="${c.border}" stroke-width="1"/>` +
@@ -389,7 +364,7 @@ function buildFlowNode(node: NodeIR, box: BBox, c: KindColors): string {
   }
 
   // Default rect (with left accent stripe)
-  const lines = wrapText(node.label, 24);
+  const lines = wrapText(node.label, FLOW_WRAP.rect);
   return (
     `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" rx="10" fill="${c.bodyBg}" stroke="${c.border}" stroke-width="1"/>` +
     `<rect x="${box.x}" y="${box.y}" width="4" height="${box.height}" fill="${c.accent}"/>` +
