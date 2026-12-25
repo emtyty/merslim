@@ -1,37 +1,18 @@
 import { useEffect, useMemo, useRef } from 'react';
-import dagre from 'dagre';
 import type { RendererHandle, RendererProps } from '../../utils/diagrams/registry';
 import { getDiagramTheme } from './shared/theme';
-import { buildClassSvg, svgStringToElement } from '../../utils/diagrams/svgBuilders';
+import { classToSvg } from '../../utils/diagrams/convenience';
+import { svgStringToElement } from '../../utils/diagrams/svgBuilders';
+
+// The SVG shown on screen is the one that gets exported.
 
 type ClassRendererProps = RendererProps<'class'>;
-
-function classBoxSize(memberCount: number) {
-  return { width: 220, height: Math.max(64, 40 + memberCount * 18) };
-}
 
 export default function ClassRenderer({ ir, dark = false, handleRef }: ClassRendererProps) {
   const theme = getDiagramTheme(dark);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const svg = useMemo(() => {
-    const g = new dagre.graphlib.Graph();
-    g.setGraph({ rankdir: 'TB', nodesep: 50, ranksep: 80, marginx: 24, marginy: 24 });
-    g.setDefaultEdgeLabel(() => ({}));
-    for (const cls of ir.classes) g.setNode(cls.id, classBoxSize(cls.members.length));
-    for (const rel of ir.relations) {
-      if (g.hasNode(rel.source) && g.hasNode(rel.target)) g.setEdge(rel.source, rel.target);
-    }
-    dagre.layout(g);
-
-    const positions = new Map<string, { x: number; y: number; width: number; height: number }>();
-    for (const cls of ir.classes) {
-      const { x, y } = g.node(cls.id) as { x: number; y: number };
-      const size = classBoxSize(cls.members.length);
-      positions.set(cls.id, { x: x - size.width / 2, y: y - size.height / 2, width: size.width, height: size.height });
-    }
-    return buildClassSvg(ir, positions, { dark });
-  }, [ir, dark]);
+  const svg = useMemo(() => classToSvg(ir, { dark }), [ir, dark]);
 
   useEffect(() => {
     if (!handleRef) return;

@@ -90,7 +90,13 @@ describe('top-level package exports', () => {
   it('re-exports the convenience and power-user builders', async () => {
     const pkg = await import('../src/index');
     for (const name of [
+      'renderDiagram',
+      'sourceToSvg',
+      'svgFromIR',
       'flowchartToSvg',
+      'sequenceToSvg',
+      'stateToSvg',
+      'mindmapToSvg',
       'classToSvg',
       'erToSvg',
       'buildFlowchartSvg',

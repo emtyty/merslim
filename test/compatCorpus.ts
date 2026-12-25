@@ -52,8 +52,7 @@ export const COMPAT_CORPUS: CompatEntry[] = [
   {
     name: 'flowchart: chained edges A --> B --> C',
     type: 'flowchart',
-    expect: 'parses-empty',
-    note: 'Chained edges parse as a single edge to the first node only; downstream nodes are dropped',
+    expect: 'parses',
     source: `flowchart LR
       A --> B --> C`,
   },
@@ -96,14 +95,22 @@ export const COMPAT_CORPUS: CompatEntry[] = [
       C --> A`,
   },
   {
-    name: 'flowchart: directives skipped (class/classDef/style/click/linkStyle)',
+    name: 'flowchart: classDef/class/style',
     type: 'flowchart',
     expect: 'parses',
     source: `flowchart LR
       A --> B
       classDef foo fill:#f00
       class A foo
-      style A fill:#0f0
+      style A fill:#0f0`,
+  },
+  {
+    name: 'flowchart: linkStyle/click',
+    type: 'flowchart',
+    expect: 'parses',
+    note: 'Not drawn; reported as warnings',
+    source: `flowchart LR
+      A --> B
       linkStyle 0 stroke:#00f
       click A "https://example.com"`,
   },
@@ -134,16 +141,14 @@ flowchart LR
   {
     name: 'flowchart: multi-target shorthand (A & B --> C & D)',
     type: 'flowchart',
-    expect: 'known-gap',
-    note: 'Mermaid expands "A & B --> C & D" into four edges; merslim treats "A & B" as a literal id and fails to match',
+    expect: 'parses',
     source: `flowchart LR
       A & B --> C & D`,
   },
   {
     name: 'flowchart: trapezoid shape [/Foo\\]',
     type: 'flowchart',
-    expect: 'known-gap',
-    note: 'Trapezoid shape not modeled; falls back to plain rect',
+    expect: 'parses',
     source: `flowchart LR
       A[/Trapezoid\\] --> B`,
   },
@@ -151,7 +156,6 @@ flowchart LR
     name: 'flowchart: parallelogram shape [/Foo/]',
     type: 'flowchart',
     expect: 'parses',
-    note: 'Parses but kind="process" (rect), not a distinct parallelogram',
     source: `flowchart LR
       A[/Parallelogram/] --> B`,
   },
@@ -159,7 +163,6 @@ flowchart LR
     name: 'flowchart: <br/> in node label',
     type: 'flowchart',
     expect: 'parses',
-    note: 'Label contains the literal <br/> text; not rendered as a line break',
     source: `flowchart LR
       A["line 1<br/>line 2"] --> B`,
   },
@@ -221,7 +224,6 @@ flowchart LR
     name: 'sequence: control-flow blocks (loop/alt/opt/par)',
     type: 'sequence',
     expect: 'parses',
-    note: 'Block keywords are skipped; only the inner messages parse — no visual nesting',
     source: `sequenceDiagram
       A->>B: start
       loop every 10s
@@ -237,7 +239,6 @@ flowchart LR
     name: 'sequence: autonumber directive',
     type: 'sequence',
     expect: 'parses',
-    note: 'Autonumber keyword is skipped; messages parse without auto-numbering',
     source: `sequenceDiagram
       autonumber
       A->>B: one
@@ -246,8 +247,7 @@ flowchart LR
   {
     name: 'sequence: bidirectional arrow <<->>',
     type: 'sequence',
-    expect: 'known-gap',
-    note: 'Bidirectional arrows are a mermaid extension; merslim parses only the second half',
+    expect: 'parses',
     source: `sequenceDiagram
       A<<->>B: bidir`,
   },
@@ -298,8 +298,7 @@ flowchart LR
   {
     name: 'class: generics class Container~T~',
     type: 'class',
-    expect: 'known-gap',
-    note: 'Generic-type syntax with tildes not parsed; class name treated as bare identifier without the type parameter',
+    expect: 'parses',
     source: `classDiagram
       class Container~T~ {
         +T value
@@ -308,8 +307,7 @@ flowchart LR
   {
     name: 'class: cardinality labels',
     type: 'class',
-    expect: 'known-gap',
-    note: 'Quoted cardinality ranges ("1", "*", "0..1") not modeled — label is parsed but cardinality info is lost',
+    expect: 'parses',
     source: `classDiagram
       Customer "1" --> "*" Order`,
   },
@@ -317,7 +315,7 @@ flowchart LR
     name: 'class: namespace block',
     type: 'class',
     expect: 'known-gap',
-    note: 'namespace block syntax not modeled',
+    note: 'Classes are kept, the namespace frame is not drawn; reported as a warning',
     source: `classDiagram
       namespace BaseShapes {
         class Triangle
@@ -349,7 +347,7 @@ flowchart LR
     name: 'state: parallel/concurrent regions (--)',
     type: 'state',
     expect: 'known-gap',
-    note: 'Concurrent regions separated by "--" inside a composite not modeled',
+    note: 'Regions are drawn together without a divider; reported as a warning',
     source: `stateDiagram-v2
       state Active {
         [*] --> A
@@ -360,8 +358,7 @@ flowchart LR
   {
     name: 'state: choice/fork/join pseudo-states',
     type: 'state',
-    expect: 'known-gap',
-    note: 'choice/fork/join pseudo-state declarations not modeled (treated as regular states)',
+    expect: 'parses',
     source: `stateDiagram-v2
       state ch <<choice>>
       Idle --> ch

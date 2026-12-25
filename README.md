@@ -8,9 +8,9 @@ A **slimmer mermaid** — SVG-first diagram renderer for mermaid-style syntax. 1
 
 | | |
 |---|---|
-| Bundle | ~160 KB minified ESM (vs. mermaid's ~3 MB lazy-loaded / ~7 MB full) |
+| Bundle | ~140 KB minified ESM (vs. mermaid's ~3 MB lazy-loaded / ~7 MB full) |
 | Runtime deps | `dagre` only |
-| Peer deps | `react ^18 \|\| ^19`, `react-dom ^18 \|\| ^19` |
+| Peer deps | `react ^18 \|\| ^19`, `react-dom ^18 \|\| ^19` (optional; not needed for `merslim/headless` or the command line) |
 | Mermaid | **none** — parsers and renderers are native |
 | Outputs | Standalone SVG, PNG (via canvas), and plain-text ASCII (Unicode box-drawing) |
 | License | MIT |
@@ -81,30 +81,49 @@ The toolbar gives you four buttons — copy SVG, copy PNG, download SVG, downloa
 
 ## Headless / SSR
 
-If you only need an SVG string (e.g. to generate diagrams at build time for an MDX blog), skip the React component entirely:
+If you only need an SVG string (e.g. to generate diagrams at build time for an MDX blog), import from `merslim/headless`. It needs neither React nor a DOM:
 
 ```ts
-import { parseToIR, flowchartToSvg, type FlowchartIR } from 'merslim';
+import { renderDiagram } from 'merslim/headless';
 
-const result = await parseToIR(`
-flowchart LR
-  A --> B
-`);
-
-if (result.ok && result.type === 'flowchart') {
-  const svg = flowchartToSvg(result.ir as FlowchartIR, { dark: false });
-  // write to disk, embed, ship to a CDN...
+const result = await renderDiagram(source, { dark: false });
+if (result.ok) {
+  for (const w of result.warnings) console.warn(`line ${w.line}: ${w.message}`);
+  // result.output is a standalone SVG: write to disk, embed, ship to a CDN...
 }
 ```
 
-> **Two builder flavors.** For each graph-shaped diagram there's a one-call
-> convenience builder (`flowchartToSvg`, `classToSvg`, `erToSvg`) that runs
-> layout internally, and a position-taking power-user builder
-> (`buildFlowchartSvg(ir, positions, opts)`) for callers who want custom
-> layout. Chart-shaped diagrams (pie, quadrant, journey, gantt, timeline,
-> c4, architecture, gitgraph) are one-call already.
+`warnings` lists every line that was skipped or only partly drawn. Pass
+`{ format: 'ascii' }` for text. `sourceToSvg(source)` returns just the string,
+or `null` if parsing fails, and `svgFromIR(ir)` starts from an IR.
+
+> **Two builder flavors.** Graph-shaped diagrams have a one-call builder
+> (`flowchartToSvg`, `classToSvg`, `erToSvg`, `stateToSvg`, `mindmapToSvg`)
+> that runs layout internally, and a power-user builder
+> (`buildFlowchartSvg(ir, positions, opts)`) that takes your own positions.
 > See [`examples/headless/generate.ts`](./examples/headless/generate.ts) for
 > the full pattern.
+
+## Command line
+
+```bash
+npx merslim render diagram.mmd -o diagram.svg   # or -o diagram.txt for text
+npx merslim check diagram.mmd                   # report problems, draw nothing
+cat diagram.mmd | npx merslim render - --dark > diagram.svg
+```
+
+Problems go to stderr as `diagram.mmd:7: warning: ...`. `--strict` writes
+nothing if there are any. Run `merslim --help` for all options and exit codes.
+
+## Use it from Claude Code
+
+The package ships a [skill](./skills/merslim/SKILL.md) that teaches Claude to
+draw with the command above, read the warnings and correct its own source.
+Copy it into your project (or into `~/.claude/skills/` for all projects):
+
+```bash
+mkdir -p .claude/skills && cp -r node_modules/merslim/skills/merslim .claude/skills/
+```
 
 ## ASCII output
 
@@ -252,7 +271,7 @@ useEffect(() => watchDarkMode(setDark), []);
 
 | Export | Type | Purpose |
 |---|---|---|
-| `parseToIR(source)` | `(string) => Promise<ParseResult>` | Mermaid syntax → typed IR. On success, narrows to `{ ok: true, type: DiagramType, ir: DiagramIR }`. |
+| `parseToIR(source)` | `(string) => Promise<ParseResult>` | Mermaid syntax → typed IR. On success, narrows to `{ ok: true, type: DiagramType, ir: DiagramIR, warnings: ParseWarning[], title?: string }`. |
 | `detectDiagramType(source)` | `(string) => Promise<RecognizedDiagramType \| null>` | Lightweight first-line check. Returns `null` for empty input, `'unsupported'` for unrecognized headers. |
 
 ### Builders (headless)
@@ -262,8 +281,12 @@ useEffect(() => watchDarkMode(setDark), []);
 | `flowchartToSvg(ir, opts)` | `buildFlowchartSvg(ir, positions, opts)` |
 | `classToSvg(ir, opts)` | `buildClassSvg(ir, positions, opts)` |
 | `erToSvg(ir, opts)` | `buildErSvg(ir, positions, opts)` |
-| — | `buildStateSvg(ir, { topLevel, children }, opts)` |
-| — | `buildMindmapSvg(ir, positions, opts)` |
+| `stateToSvg(ir, opts)` | `buildStateSvg(ir, { topLevel, children }, opts)` |
+| `mindmapToSvg(ir, opts)` | `buildMindmapSvg(ir, positions, opts)` |
+| `sequenceToSvg(ir, opts)` | — |
+
+For any type: `renderDiagram(source, opts)`, `sourceToSvg(source, opts)` and
+`svgFromIR(ir, opts)`.
 
 Plus the chart-shaped diagrams which never need positions:
 `buildPieSvg`, `buildQuadrantSvg`, `buildJourneySvg`, `buildGanttSvg`,
@@ -329,20 +352,15 @@ npm run build        # tsup → dist/ (ESM + CJS + .d.ts)
 
 merslim parses a curated subset of mermaid syntax. The full contract is enforced by [`test/compatCorpus.ts`](./test/compatCorpus.ts) — every entry there is a parse-time test that runs in CI.
 
-**Known gaps** (parse but produce a partial IR, or fail outright):
+Lines that merslim cannot read are reported in `warnings`, with their line number.
+
+**Known gaps:**
 
 | Diagram | Gap |
 |---|---|
-| flowchart | Multi-target shorthand `A & B --> C & D` |
-| flowchart | Trapezoid shape `[/Foo\]` (falls back to rect) |
-| sequence | `loop`/`alt`/`opt`/`par` blocks parse but render flat (no visual nesting) |
-| sequence | `autonumber` keyword accepted but not honored |
-| sequence | Bidirectional `<<->>` arrow |
-| class | Generics `class Container~T~` |
-| class | Cardinality labels `"1" --> "*"` |
-| class | `namespace { ... }` blocks |
-| state | Parallel/concurrent regions (`--` separator) |
-| state | `<<choice>>`/`<<fork>>`/`<<join>>` pseudo-states |
+| flowchart | `click` and `linkStyle` are not drawn |
+| class | `namespace { ... }`: the classes are drawn, the frame is not |
+| state | Parallel regions (`--`) are drawn together, without a divider |
 | gantt | `excludes`/`todayMarker`/`tickInterval` accepted but not modeled |
 
 If you hit a case not listed here, [add it to the corpus as a `known-gap` entry](./test/compatCorpus.ts) — that converts an issue into an executable spec.

@@ -1,28 +1,13 @@
 // Mermaid syntax → DiagramIR adapter.
 //
-// Strategy: use `mermaid.parse()` for type detection (cheap and reliable),
-// then for natively-supported types (flowchart) walk the source ourselves
-// with a focused recursive parser. We intentionally do NOT depend on
-// mermaid's internal AST API — that's unstable across versions.
+// Each diagram type has a focused parser of its own; none of them depends on
+// mermaid. Lines a parser cannot use are reported as warnings on the
+// ParseResult, so callers can tell a complete diagram from a partial one.
 //
-// For types we don't natively render yet (sequence, gantt, ER from mermaid
-// syntax, etc.), we return `ir: null` and let the caller fall back to
-// `mermaid.render()`.
-//
-// Supported flowchart syntax (subset of mermaid v11):
-//   - Header:        flowchart TB|TD|BT|LR|RL  /  graph TB|TD|BT|LR|RL
-//   - Basic nodes:   id  /  id[Rect]  /  id(Round)  /  id((Circle))
-//                    id{Diamond}  /  id[(Cylinder)]  /  id>Tag]
-//   - Edges:         A --> B,  A --- B,  A -.-> B,  A ==> B
-//                    Labeled:  A -- text --> B   /   A -->|text| B
-//   - Subgraphs:     subgraph name [Title?] ... end
-//   - Icon directive (project extension):  Foo[Database]:::icon=logos:aws-rds
-//
-// Out of scope (caller can extend later):
-//   - Multi-source/target shorthand (A & B --> C & D)
-//   - `class`/`classDef`/`style`/`linkStyle`/`click`
-//   - Asymmetric/parallelogram/trapezoid shapes
+// Flowcharts live in ./flowchartParser.ts.
 
+import { parseFlowchart } from './flowchartParser';
+import { decodeEntities, noWarn, quoteSource, stripQuotes, warnUnknown, type Warn } from './parserShared';
 import type {
   ArchSide,
   ArchitectureEdge,
@@ -38,11 +23,10 @@ import type {
   ClassRelation,
   ClassRelationKind,
   ClassVisibility,
+  DiagramIR,
+  DiagramType,
   ERDiagramIR,
-  EdgeIR,
-  EdgeKind,
   FlowDirection,
-  FlowchartIR,
   GanttDiagramIR,
   GanttItemStatus,
   GanttTask,
@@ -53,25 +37,24 @@ import type {
   MindmapIR,
   MindmapNode,
   MindmapShape,
-  NodeIR,
-  NodeKind,
   ParseResult,
+  ParseWarning,
   PieChartIR,
   QuadrantChartIR,
   QuadrantPoint,
   RecognizedDiagramType,
+  SequenceActivation,
   SequenceArrow,
+  SequenceBlockType,
   SequenceIR,
   SequenceMessage,
   SequenceNote,
   SequenceStep,
   StateDiagramIR,
   StateNode,
-  SubgraphIR,
-  TimelineEvent,
   TimelineIR,
 } from './types';
-import type { DbColumn, DbRelation, DbTable, ParsedSchema } from './types';
+import type { DbCardinality, DbColumn, DbRelation, DbTable, ParsedSchema } from './types';
 
 // ── Type detection ───────────────────────────────────────────────────────
 
@@ -95,7 +78,7 @@ const HEADER_KEYWORDS: { re: RegExp; type: RecognizedDiagramType }[] = [
 export async function detectDiagramType(source: string): Promise<RecognizedDiagramType | null> {
   // Strip BOM and leading directive lines (`%%{init: ...}%%`) before
   // looking at the first content line.
-  const clean = source.replace(/^﻿/, '');
+  const clean = blankPreamble(source).text;
   const firstLine = clean
     .split('\n')
     .map((l) => l.trim())
@@ -107,7 +90,81 @@ export async function detectDiagramType(source: string): Promise<RecognizedDiagr
   return 'unsupported';
 }
 
+/** Blank out the BOM, `--- frontmatter ---` and `%%{init}%%` blocks. Lines are
+ *  emptied rather than removed so warnings keep their line numbers. */
+function blankPreamble(source: string): { text: string; title?: string } {
+  let text = source.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
+  const blank = (part: string) => part.replace(/[^\n]+/g, '');
+  let title: string | undefined;
+
+  const lines = text.split('\n');
+  const first = lines.findIndex((l) => l.trim() !== '');
+  if (first !== -1 && lines[first].trim() === '---') {
+    const close = lines.findIndex((l, i) => i > first && l.trim() === '---');
+    if (close !== -1) {
+      for (let i = first; i <= close; i++) {
+        const m = lines[i].match(/^title:\s*(\S.*)$/);
+        if (m) title = stripQuotes(m[1].trim());
+        lines[i] = '';
+      }
+      text = lines.join('\n');
+    }
+  }
+  if (text.includes('%%{')) text = text.replace(/%%\{[^]*?\}%%/g, blank);
+  return { text, title };
+}
+
 // ── Public API ───────────────────────────────────────────────────────────
+
+const PARSERS: { [T in DiagramType]: (source: string, warn: Warn) => Extract<DiagramIR, { type: T }> } = {
+  flowchart: parseFlowchart,
+  pie: parsePieChart,
+  quadrant: parseQuadrantChart,
+  journey: parseJourney,
+  sequence: parseSequence,
+  class: parseClassDiagram,
+  state: parseStateDiagram,
+  er: parseMermaidERDiagram,
+  gantt: parseGantt,
+  timeline: parseTimeline,
+  mindmap: parseMindmap,
+  architecture: parseArchitecture,
+  c4: parseC4,
+  gitgraph: parseGitGraph,
+};
+
+function isEmptyIR(ir: DiagramIR): boolean {
+  switch (ir.type) {
+    case 'flowchart':
+      return ir.nodes.length === 0;
+    case 'pie':
+      return ir.slices.length === 0;
+    case 'quadrant':
+      return ir.points.length === 0 && !ir.quadrantLabels;
+    case 'journey':
+      return ir.sections.every((s) => s.tasks.length === 0);
+    case 'sequence':
+      return ir.participants.length === 0;
+    case 'class':
+      return ir.classes.length === 0;
+    case 'state':
+      return ir.states.length === 0;
+    case 'er':
+      return ir.schema.tables.length === 0;
+    case 'gantt':
+      return ir.tasks.length === 0;
+    case 'timeline':
+      return ir.events.length === 0;
+    case 'mindmap':
+      return ir.root.id === '__mm_empty';
+    case 'architecture':
+      return ir.nodes.length === 0;
+    case 'c4':
+      return ir.elements.length === 0;
+    case 'gitgraph':
+      return ir.ops.length === 0;
+  }
+}
 
 export async function parseToIR(source: string): Promise<ParseResult> {
   const type = await detectDiagramType(source);
@@ -118,37 +175,18 @@ export async function parseToIR(source: string): Promise<ParseResult> {
     return { ok: false, source, error: 'Unrecognized diagram type' };
   }
   try {
-    switch (type) {
-      case 'flowchart':
-        return { ok: true, type, ir: parseFlowchart(source) };
-      case 'pie':
-        return { ok: true, type, ir: parsePieChart(source) };
-      case 'quadrant':
-        return { ok: true, type, ir: parseQuadrantChart(source) };
-      case 'journey':
-        return { ok: true, type, ir: parseJourney(source) };
-      case 'sequence':
-        return { ok: true, type, ir: parseSequence(source) };
-      case 'class':
-        return { ok: true, type, ir: parseClassDiagram(source) };
-      case 'state':
-        return { ok: true, type, ir: parseStateDiagram(source) };
-      case 'er':
-        return { ok: true, type, ir: parseMermaidERDiagram(source) };
-      case 'gantt':
-        return { ok: true, type, ir: parseGantt(source) };
-      case 'timeline':
-        return { ok: true, type, ir: parseTimeline(source) };
-      case 'mindmap':
-        return { ok: true, type, ir: parseMindmap(source) };
-      case 'architecture':
-        return { ok: true, type, ir: parseArchitecture(source) };
-      case 'c4':
-        return { ok: true, type, ir: parseC4(source) };
-      case 'gitgraph':
-        return { ok: true, type, ir: parseGitGraph(source) };
+    const { text, title } = blankPreamble(source);
+    const warnings: ParseWarning[] = [];
+    const ir: DiagramIR = PARSERS[type](text, (line, message) => warnings.push({ line: line + 1, message }));
+    if (isEmptyIR(ir)) warnings.push({ line: 1, message: 'The diagram is empty: nothing to draw was found' });
+    warnings.sort((a, b) => a.line - b.line);
+
+    const result: ParseResult = { ok: true, type, ir, warnings };
+    if (title) {
+      if (TITLED_TYPES.has(type)) (ir as { title?: string }).title ??= title;
+      else result.title = title;
     }
-    return { ok: false, source, error: `Unhandled diagram type: ${String(type)}` };
+    return result;
   } catch (err) {
     return {
       ok: false,
@@ -158,279 +196,9 @@ export async function parseToIR(source: string): Promise<ParseResult> {
   }
 }
 
-// ── Flowchart parser ─────────────────────────────────────────────────────
+const TITLED_TYPES = new Set<DiagramType>(['pie', 'quadrant', 'journey', 'sequence', 'gantt', 'timeline', 'c4', 'gitgraph']);
 
-interface NodeDecl {
-  id: string;
-  label: string;
-  kind: NodeKind;
-  icon?: string;
-}
-
-const HEADER_RE = /^(?:flowchart|graph)\s+(TB|TD|BT|LR|RL)\b/i;
-const SUBGRAPH_OPEN_RE = /^subgraph(?=\s|;|$)/i;
-// Anchored so that a node called `End` does not close the subgraph.
-const SUBGRAPH_CLOSE_RE = /^end\s*(?:;|%%.*)?$/i;
-
-/** Parse what follows `subgraph`: `id [Title]`, `id["Title"]`, `"Title"` or a
- *  plain title. Without a separate id, the title doubles as the id. */
-function parseSubgraphHeader(text: string): { id: string; label: string } {
-  // Plain string operations: a regex here backtracks badly on long whitespace.
-  const open = text.indexOf('[');
-  if (open > 0 && text.endsWith(']')) {
-    const id = text.slice(0, open).trim();
-    const label = stripQuotes(text.slice(open + 1, -1).trim());
-    if (id && label && !/["\]]/.test(id)) return { id, label };
-  }
-  const title = stripQuotes(text);
-  return { id: title, label: title };
-}
-// Gate for "this line looks like an edge". Includes the closing tail of
-// labeled-dotted edges (`A -. label .-> B`) — without it, the per-edge
-// regexes never get a chance to fire.
-const EDGE_LINE_REGEX = /-{2,}>|-{2,}|-\.-+>|\.-+>|={2,}>|-{2,}-|=={2,}|~~~/;
-
-export function parseFlowchart(source: string): FlowchartIR {
-  const rawLines = source.split('\n');
-  if (rawLines.length === 0) throw new Error('Empty flowchart source');
-
-  let direction: FlowDirection = 'TB';
-  const nodes = new Map<string, NodeIR>();
-  const edges: EdgeIR[] = [];
-  const subgraphs: SubgraphIR[] = [];
-  const subgraphStack: SubgraphIR[] = [];
-  const subgraphIds = new Set<string>();
-  // Nodes declared with their own label, as opposed to a bare id reference.
-  const labelled = new Set<string>();
-
-  const ensureNode = (decl: NodeDecl): NodeIR => {
-    const existing = nodes.get(decl.id);
-    const current = subgraphStack[subgraphStack.length - 1];
-    if (decl.label !== decl.id) labelled.add(decl.id);
-    if (existing) {
-      // `A --> B` first and `subgraph X / A / end` later still puts A in X.
-      // The innermost subgraph wins; a node never moves between siblings.
-      if (current && (!existing.subgraph || subgraphStack.some((sg) => sg.id === existing.subgraph))) {
-        existing.subgraph = current.id;
-      }
-      // Upgrade label / kind if better info shows up later
-      if (decl.label && (decl.label !== decl.id || !existing.label)) existing.label = decl.label;
-      if (decl.kind !== 'plain' && existing.kind === 'plain') existing.kind = decl.kind;
-      if (decl.icon) {
-        existing.icon = decl.icon;
-        existing.kind = 'icon';
-      }
-      return existing;
-    }
-    const node: NodeIR = {
-      id: decl.id,
-      label: decl.label,
-      kind: decl.icon ? 'icon' : decl.kind,
-    };
-    if (decl.icon) node.icon = decl.icon;
-    if (current) node.subgraph = current.id;
-    nodes.set(decl.id, node);
-    return node;
-  };
-
-  for (let i = 0; i < rawLines.length; i++) {
-    const line = rawLines[i].trim();
-    if (!line || line.startsWith('%%')) continue;
-
-    // First non-empty line — header
-    if (i === 0 || (nodes.size === 0 && edges.length === 0 && subgraphs.length === 0)) {
-      const m = line.match(HEADER_RE);
-      if (m) {
-        const dir = m[1].toUpperCase();
-        direction = (dir === 'TD' ? 'TB' : dir) as FlowDirection;
-        continue;
-      }
-    }
-
-    // Subgraph open
-    if (SUBGRAPH_OPEN_RE.test(line)) {
-      const { id: baseId, label } = parseSubgraphHeader(
-        line.slice('subgraph'.length).replace(/;$/, '').trim(),
-      );
-      // Two layers may share a title; keep them as separate subgraphs.
-      let id = baseId || 'subgraph';
-      for (let n = 2; subgraphIds.has(id); n++) id = `${baseId || 'subgraph'}#${n}`;
-      subgraphIds.add(id);
-      const sg: SubgraphIR = { id, label };
-      const parent = subgraphStack[subgraphStack.length - 1];
-      if (parent) (parent.subgraphs ??= []).push(sg);
-      else subgraphs.push(sg);
-      subgraphStack.push(sg);
-      continue;
-    }
-    if (SUBGRAPH_CLOSE_RE.test(line)) {
-      subgraphStack.pop();
-      continue;
-    }
-
-    // Skip directives we don't model
-    if (/^(direction|class|classDef|style|linkStyle|click)\b/i.test(line)) continue;
-
-    // Edge or lone node?
-    if (EDGE_LINE_REGEX.test(line)) {
-      const edge = parseEdge(line);
-      if (edge) {
-        // Expand `&` multi-source / multi-target shorthand:
-        //   `A & B & C --> D & E`  →  Cartesian product (6 edges).
-        // `&` is not valid inside an id or shape-bracket, so splitting at
-        // the top level is safe.
-        const fromTokens = edge.from.split(/\s*&\s*/).filter(Boolean);
-        const toTokens = edge.to.split(/\s*&\s*/).filter(Boolean);
-        for (const f of fromTokens) {
-          const fromDecl = parseNodeDecl(f);
-          if (!fromDecl.id) continue;
-          ensureNode(fromDecl);
-          for (const t of toTokens) {
-            const toDecl = parseNodeDecl(t);
-            if (!toDecl.id) continue;
-            ensureNode(toDecl);
-            const e: EdgeIR = { source: fromDecl.id, target: toDecl.id, kind: edge.kind };
-            if (edge.label) e.label = edge.label;
-            edges.push(e);
-          }
-        }
-        continue;
-      }
-    }
-
-    // Lone node declaration
-    const decl = parseNodeDecl(line);
-    if (decl.id) ensureNode(decl);
-  }
-
-  // When a flowchart references a subgraph name as an edge endpoint
-  // (`A --> SettlementLayer` where SettlementLayer is also `subgraph
-  // SettlementLayer [...]`), the loop above will have created a node with
-  // the cluster's id. Drop those duplicates — the edge still carries the
-  // id, and the layout pass redirects it to a representative child.
-  // A node with a label of its own is a real node that happens to share the
-  // name (`subgraph API` holding `API[Gateway]`): rename the subgraph instead.
-  const dropDuplicates = (list: SubgraphIR[]) => {
-    for (const sg of list) {
-      if (labelled.has(sg.id)) {
-        let id = `${sg.id}#group`;
-        for (let n = 2; subgraphIds.has(id); n++) id = `${sg.id}#group${n}`;
-        subgraphIds.add(id);
-        for (const node of nodes.values()) if (node.subgraph === sg.id) node.subgraph = id;
-        sg.id = id;
-      } else {
-        nodes.delete(sg.id);
-      }
-      dropDuplicates(sg.subgraphs ?? []);
-    }
-  };
-  dropDuplicates(subgraphs);
-
-  return {
-    type: 'flowchart',
-    direction,
-    nodes: [...nodes.values()],
-    edges,
-    subgraphs,
-  };
-}
-
-// ── Node-declaration parser (id + shape + optional :::modifier) ──────────
-
-function splitClassDirective(text: string): { core: string; icon?: string } {
-  const idx = text.indexOf(':::');
-  if (idx === -1) return { core: text };
-  const core = text.slice(0, idx).trim();
-  const rest = text.slice(idx + 3).trim();
-  // Look for `icon=foo:bar` token
-  const iconMatch = rest.match(/(?:^|[\s,])icon\s*=\s*([\w:_-]+)/);
-  return { core, icon: iconMatch?.[1] };
-}
-
-function parseNodeDecl(text: string): NodeDecl {
-  const trimmed = text.trim();
-  const { core, icon } = splitClassDirective(trimmed);
-
-  const shapes: { re: RegExp; kind: NodeKind }[] = [
-    { re: /^([\w-]+)\(\(([^)]*)\)\)$/, kind: 'user' }, // ((circle))
-    { re: /^([\w-]+)\[\(([^)]*)\)\]$/, kind: 'database' }, // [(cylinder)]
-    { re: /^([\w-]+)\[\[([^\]]*)\]\]$/, kind: 'queue' }, // [[subroutine]]
-    { re: /^([\w-]+)\[\/([^/]*)\/\]$/, kind: 'process' }, // [/parallelogram/]
-    { re: /^([\w-]+)\[\\([^\\]*)\\\]$/, kind: 'process' }, // [\..\]
-    { re: /^([\w-]+)\{([^}]*)\}$/, kind: 'decision' }, // {decision}
-    { re: /^([\w-]+)>([^\]]*)\]$/, kind: 'plain' }, // >tag]
-    { re: /^([\w-]+)\(([^)]*)\)$/, kind: 'service' }, // (rounded)
-    { re: /^([\w-]+)\[([^\]]*)\]$/, kind: 'process' }, // [rect]
-  ];
-
-  for (const { re, kind } of shapes) {
-    const m = core.match(re);
-    if (m) {
-      return {
-        id: m[1],
-        label: stripQuotes(m[2]) || m[1],
-        kind,
-        icon,
-      };
-    }
-  }
-
-  // Bare id
-  const bare = core.match(/^([\w-]+)$/);
-  if (bare) {
-    return { id: bare[1], label: bare[1], kind: 'plain', icon };
-  }
-
-  // Couldn't parse — return placeholder so the parent loop can skip cleanly
-  return { id: '', label: '', kind: 'plain' };
-}
-
-function stripQuotes(s: string): string {
-  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
-    return s.slice(1, -1);
-  }
-  return s;
-}
-
-// ── Edge parser ──────────────────────────────────────────────────────────
-
-interface ParsedEdge {
-  from: string;
-  to: string;
-  label?: string;
-  kind: EdgeKind;
-}
-
-function parseEdge(line: string): ParsedEdge | null {
-  // Order matters — most specific first.
-  // Labeled with `-- label -->` / `-. label .->` / `== label ==>`
-  const labeled: { re: RegExp; kind: EdgeKind }[] = [
-    { re: /^(.+?)\s*--\s*([^-][^|]*?)\s*-{1,2}>\s*(.+)$/, kind: 'solid' },
-    { re: /^(.+?)\s*-\.\s*([^.][^|]*?)\s*\.-+>\s*(.+)$/, kind: 'dashed' },
-    { re: /^(.+?)\s*==\s*([^=][^|]*?)\s*={1,2}>\s*(.+)$/, kind: 'thick' },
-  ];
-  for (const { re, kind } of labeled) {
-    const m = line.match(re);
-    if (m) return { from: m[1].trim(), to: m[3].trim(), label: m[2].trim(), kind };
-  }
-
-  // Unlabeled or `|label|` syntax: `A --> |label| B`
-  const unlabeled: { re: RegExp; kind: EdgeKind }[] = [
-    { re: /^(.+?)\s*~~~\s*(?:\|([^|]+)\|\s*)?(.+)$/, kind: 'invisible' },
-    { re: /^(.+?)\s*-\.-+>\s*(?:\|([^|]+)\|\s*)?(.+)$/, kind: 'dashed' },
-    { re: /^(.+?)\s*={2,}>\s*(?:\|([^|]+)\|\s*)?(.+)$/, kind: 'thick' },
-    { re: /^(.+?)\s*-{2,}>\s*(?:\|([^|]+)\|\s*)?(.+)$/, kind: 'solid' },
-    { re: /^(.+?)\s*-{2,}\s*(?:\|([^|]+)\|\s*)?(.+)$/, kind: 'solid' },
-  ];
-  for (const { re, kind } of unlabeled) {
-    const m = line.match(re);
-    if (m) {
-      const label = m[2]?.trim();
-      return { from: m[1].trim(), to: m[3].trim(), label: label || undefined, kind };
-    }
-  }
-  return null;
-}
+export { parseFlowchart };
 
 // ── Pie chart parser ─────────────────────────────────────────────────────
 //   pie [showData]
@@ -438,16 +206,21 @@ function parseEdge(line: string): ParsedEdge | null {
 //     "Slice A" : 42
 //     "Slice B" : 17
 
-const PIE_SLICE_RE = /^"([^"]+)"\s*:\s*([\d.]+)/;
+const PIE_SLICE_RE = /^(?:"([^"]+)"|'([^']+)')\s*:\s*([\d.]+)/;
 
-export function parsePieChart(source: string): PieChartIR {
+export function parsePieChart(source: string, warn: Warn = noWarn): PieChartIR {
   const lines = source.split('\n').map((l) => l.trim());
   const ir: PieChartIR = { type: 'pie', slices: [] };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (!line || line.startsWith('%%')) continue;
     if (/^pie\b/i.test(line)) {
-      if (/\bshowData\b/i.test(line)) ir.showData = true;
+      // `pie showData title Pets` may all share the header line.
+      const rest = line.slice(3).trim();
+      const header = rest.match(/^(showData\b)?\s*(?:title\s+(.+))?$/i);
+      if (header?.[1]) ir.showData = true;
+      if (header?.[2]) ir.title = header[2].trim();
+      if (!header) warnUnknown(warn, i, line);
       continue;
     }
     const titleMatch = line.match(/^title\s+(.+)$/i);
@@ -457,18 +230,18 @@ export function parsePieChart(source: string): PieChartIR {
     }
     const sliceMatch = line.match(PIE_SLICE_RE);
     if (sliceMatch) {
-      const value = parseFloat(sliceMatch[2]);
-      if (!isNaN(value)) ir.slices.push({ label: sliceMatch[1], value });
-    }
+      const value = parseFloat(sliceMatch[3]);
+      if (!isNaN(value)) ir.slices.push({ label: sliceMatch[1] ?? sliceMatch[2], value });
+    } else warnUnknown(warn, i, line);
   }
   return ir;
 }
 
 // ── Quadrant chart parser ────────────────────────────────────────────────
 
-const QUADRANT_POINT_RE = /^([^:]+):\s*\[\s*([\d.]+)\s*,\s*([\d.]+)\s*\]/;
+const QUADRANT_POINT_RE = /^("[^"]*"|[^:]+?)(?:::[\w-]+)?\s*:\s*\[\s*([\d.]+)\s*,\s*([\d.]+)\s*\]/;
 
-export function parseQuadrantChart(source: string): QuadrantChartIR {
+export function parseQuadrantChart(source: string, warn: Warn = noWarn): QuadrantChartIR {
   const lines = source.split('\n').map((l) => l.trim());
   const ir: QuadrantChartIR = { type: 'quadrant', points: [] };
   for (let i = 0; i < lines.length; i++) {
@@ -482,18 +255,28 @@ export function parseQuadrantChart(source: string): QuadrantChartIR {
     }
     const xAxisMatch = line.match(/^x-axis\s+(.+?)\s*-->\s*(.+)$/i);
     if (xAxisMatch) {
-      ir.xAxisLabel = { low: xAxisMatch[1].trim(), high: xAxisMatch[2].trim() };
+      ir.xAxisLabel = { low: stripQuotes(xAxisMatch[1].trim()), high: stripQuotes(xAxisMatch[2].trim()) };
+      continue;
+    }
+    const xAxisSingle = line.match(/^x-axis\s+(.+)$/i);
+    if (xAxisSingle) {
+      ir.xAxisLabel = { low: stripQuotes(xAxisSingle[1].trim()), high: '' };
       continue;
     }
     const yAxisMatch = line.match(/^y-axis\s+(.+?)\s*-->\s*(.+)$/i);
     if (yAxisMatch) {
-      ir.yAxisLabel = { low: yAxisMatch[1].trim(), high: yAxisMatch[2].trim() };
+      ir.yAxisLabel = { low: stripQuotes(yAxisMatch[1].trim()), high: stripQuotes(yAxisMatch[2].trim()) };
+      continue;
+    }
+    const yAxisSingle = line.match(/^y-axis\s+(.+)$/i);
+    if (yAxisSingle) {
+      ir.yAxisLabel = { low: stripQuotes(yAxisSingle[1].trim()), high: '' };
       continue;
     }
     const qMatch = line.match(/^quadrant-([1-4])\s+(.+)$/i);
     if (qMatch) {
       ir.quadrantLabels = ir.quadrantLabels ?? {};
-      ir.quadrantLabels[`q${qMatch[1]}` as 'q1' | 'q2' | 'q3' | 'q4'] = qMatch[2].trim();
+      ir.quadrantLabels[`q${qMatch[1]}` as 'q1' | 'q2' | 'q3' | 'q4'] = stripQuotes(qMatch[2].trim());
       continue;
     }
     const pt = line.match(QUADRANT_POINT_RE);
@@ -501,22 +284,22 @@ export function parseQuadrantChart(source: string): QuadrantChartIR {
       const x = parseFloat(pt[2]);
       const y = parseFloat(pt[3]);
       if (!isNaN(x) && !isNaN(y)) {
-        ir.points.push({ label: pt[1].trim(), x, y } satisfies QuadrantPoint);
+        ir.points.push({ label: stripQuotes(pt[1].trim()), x, y } satisfies QuadrantPoint);
       }
-    }
+    } else if (!/^classDef\b/.test(line)) warnUnknown(warn, i, line);
   }
   return ir;
 }
 
 // ── Journey parser ───────────────────────────────────────────────────────
 
-const JOURNEY_TASK_RE = /^([^:]+?)\s*:\s*([\d.]+)\s*:\s*(.+)$/;
+const JOURNEY_TASK_RE = /^([^:]+?)\s*:\s*([\d.]+)\s*(?::\s*(.*))?$/;
 
-export function parseJourney(source: string): JourneyIR {
+export function parseJourney(source: string, warn: Warn = noWarn): JourneyIR {
   const lines = source.split('\n').map((l) => l.replace(/^\s+/, ''));
   const ir: JourneyIR = { type: 'journey', sections: [] };
   let currentSection: JourneySection | null = null;
-  for (const rawLine of lines) {
+  for (const [i, rawLine] of lines.entries()) {
     const line = rawLine.trimEnd();
     if (!line || line.startsWith('%%')) continue;
     if (/^journey\b/i.test(line)) continue;
@@ -532,38 +315,52 @@ export function parseJourney(source: string): JourneyIR {
       continue;
     }
     const taskMatch = line.match(JOURNEY_TASK_RE);
-    if (taskMatch && currentSection) {
+    if (taskMatch) {
+      if (!currentSection) {
+        currentSection = { title: '', tasks: [] };
+        ir.sections.push(currentSection);
+      }
       const score = parseFloat(taskMatch[2]);
-      const actors = taskMatch[3]
+      const actors = (taskMatch[3] ?? '')
         .split(',')
         .map((a) => a.trim())
         .filter(Boolean);
       currentSection.tasks.push({ label: taskMatch[1].trim(), score, actors });
-    }
+    } else warnUnknown(warn, i, line);
   }
   return ir;
 }
 
 // ── Sequence parser ──────────────────────────────────────────────────────
 //
-// Parses a permissive subset of mermaid's sequenceDiagram syntax. Covers:
-//   - participant / actor declarations (with `as` aliases, optional quotes)
-//   - arrows: ->, -->, ->>, -->>, -x, -)
-//   - activation modifiers (`A->>+B: msg` / `A->>-B: msg`)
-//   - notes: `Note over A,B: text` / left of / right of
-//   - control-flow keywords (loop/alt/opt/par/end/activate/deactivate) — skipped
+// Covers participants (with aliases), messages, notes, activations,
+// `autonumber`, and the block keywords loop / alt / opt / par / critical /
+// break, which become `block-*` steps.
 //
 // Arrows are matched by SCANNING for the arrow token rather than via a strict
 // id regex so participants with spaces in their name (`Order Service`) work
 // even when the source uses the spaceful name as the id.
 
-// Ordered most-specific (longest) first so `-->>` doesn't get misread as `->`.
-const SEQ_ARROW_TOKENS: { token: string; arrow: SequenceArrow }[] = [
+interface SequenceArrowToken {
+  token: string;
+  arrow: SequenceArrow;
+  bidirectional?: boolean;
+}
+
+// At the same position the longest token wins, so `-->>` is not read as `->`.
+const SEQ_ARROW_TOKENS: SequenceArrowToken[] = [
+  { token: '<<-->>', arrow: 'reply', bidirectional: true },
+  { token: '<<->>', arrow: 'sync', bidirectional: true },
   { token: '-->>', arrow: 'reply' },
   { token: '->>', arrow: 'sync' },
   { token: '-->', arrow: 'reply' },
   { token: '->', arrow: 'sync' },
+];
+// Only tried when none of the above occurs: `-x` may be part of a name.
+const SEQ_LETTER_ARROW_TOKENS: SequenceArrowToken[] = [
+  { token: '--x', arrow: 'cross' },
   { token: '-x', arrow: 'cross' },
+  { token: '--)', arrow: 'async' },
   { token: '-)', arrow: 'async' },
 ];
 
@@ -571,38 +368,50 @@ interface SequenceArrowMatch {
   from: string;
   to: string;
   arrow: SequenceArrow;
+  bidirectional?: boolean;
   label: string;
+  activation?: '+' | '-';
+}
+
+function firstToken(text: string, tokens: SequenceArrowToken[]): { index: number; token: SequenceArrowToken } | null {
+  let best: { index: number; token: SequenceArrowToken } | null = null;
+  for (const token of tokens) {
+    const index = text.indexOf(token.token);
+    if (index === -1) continue;
+    if (!best || index < best.index || (index === best.index && token.token.length > best.token.token.length)) {
+      best = { index, token };
+    }
+  }
+  return best;
 }
 
 function matchSequenceArrow(line: string): SequenceArrowMatch | null {
-  // Find the FIRST arrow token in the line. Try longest tokens first so
-  // `-->>` matches before `->>` / `-->` / `->`.
-  let bestIdx = -1;
-  let bestToken: (typeof SEQ_ARROW_TOKENS)[number] | null = null;
-  for (const t of SEQ_ARROW_TOKENS) {
-    const idx = line.indexOf(t.token);
-    if (idx === -1) continue;
-    if (bestIdx === -1 || idx < bestIdx || (idx === bestIdx && t.token.length > (bestToken?.token.length ?? 0))) {
-      bestIdx = idx;
-      bestToken = t;
-    }
+  const colon = line.indexOf(':');
+  const head = colon === -1 ? line : line.slice(0, colon);
+  const label = colon === -1 ? '' : line.slice(colon + 1).trim();
+  const found = firstToken(head, SEQ_ARROW_TOKENS) ?? firstToken(head, SEQ_LETTER_ARROW_TOKENS);
+  if (!found) return null;
+
+  const from = stripQuotes(head.slice(0, found.index).trim());
+  let to = head.slice(found.index + found.token.token.length).trim();
+  let activation: '+' | '-' | undefined;
+  if (to.startsWith('+') || to.startsWith('-')) {
+    activation = to[0] as '+' | '-';
+    to = to.slice(1).trim();
   }
-  if (bestIdx === -1 || !bestToken) return null;
-
-  const from = line.slice(0, bestIdx).trim();
-  const rest = line.slice(bestIdx + bestToken.token.length);
-  const colonIdx = rest.indexOf(':');
-  if (colonIdx === -1) return null;
-  let to = rest.slice(0, colonIdx).trim();
-  const label = rest.slice(colonIdx + 1).trim();
-  if (!from || !to || !label) return null;
-
-  // Strip leading activation modifier from `to` (e.g. `+Auth` → `Auth`).
-  if (to.startsWith('+') || to.startsWith('-')) to = to.slice(1).trim();
-  return { from, to, arrow: bestToken.arrow, label };
+  to = stripQuotes(to);
+  if (!from || !to) return null;
+  return {
+    from,
+    to,
+    arrow: found.token.arrow,
+    bidirectional: found.token.bidirectional,
+    label: decodeEntities(label),
+    activation,
+  };
 }
 
-export function parseSequence(source: string): SequenceIR {
+export function parseSequence(source: string, warn: Warn = noWarn): SequenceIR {
   const lines = source.split('\n').map((l) => l.trim());
   const ir: SequenceIR = { type: 'sequence', participants: [], steps: [] };
   const ensureParticipant = (id: string, label?: string) => {
@@ -614,15 +423,62 @@ export function parseSequence(source: string): SequenceIR {
     ir.participants.push({ id, label: label ?? id });
   };
 
-  for (const line of lines) {
+  // `box` and `rect` also end with `end`, but draw nothing.
+  const openBlocks: { drawn: boolean; line: number }[] = [];
+  const activations: SequenceActivation[] = [];
+  const active: SequenceActivation[] = [];
+  const lastStep = () => Math.max(0, ir.steps.length - 1);
+  const activate = (participant: string) => {
+    ensureParticipant(participant);
+    const a: SequenceActivation = { participant, from: lastStep(), to: lastStep() };
+    active.push(a);
+    activations.push(a);
+  };
+  const deactivate = (participant: string, line: number) => {
+    const index = active.map((a) => a.participant).lastIndexOf(participant);
+    if (index === -1) {
+      warn(line, `"${participant}" is deactivated but was not active`);
+      return;
+    }
+    active[index].to = lastStep();
+    active.splice(index, 1);
+  };
+
+  for (const [i, line] of lines.entries()) {
     if (!line || line.startsWith('%%')) continue;
     if (/^sequencediagram\b/i.test(line)) continue;
 
-    // Skip control-flow keywords / activations — we don't model them yet but
-    // we shouldn't try to parse them as messages either.
-    if (/^(loop|alt|opt|par|else|critical|break|rect|end|activate|deactivate|autonumber|box)\b/i.test(line)) continue;
+    // A keyword directly followed by an arrow is a participant's name.
+    const word = line.match(
+      /^(loop|alt|opt|par|critical|break|else|and|option|rect|box|end|activate|deactivate|autonumber)\b(?!\s*(?:<<)?--?[>x)])\s*(.*)$/i,
+    );
+    if (word) {
+      const kind = word[1].toLowerCase();
+      const rest = word[2].trim();
+      if (kind === 'end') {
+        const block = openBlocks.pop();
+        if (!block) warn(i, 'Ignored "end" without an open block');
+        else if (block.drawn) ir.steps.push({ kind: 'block-end' });
+      } else if (kind === 'else' || kind === 'and' || kind === 'option') {
+        if (openBlocks[openBlocks.length - 1]?.drawn) ir.steps.push({ kind: 'block-branch', label: decodeEntities(rest) });
+        else warn(i, `Ignored "${kind}" outside a block`);
+      } else if (kind === 'rect' || kind === 'box') {
+        warn(i, `"${kind}" backgrounds are not drawn`);
+        openBlocks.push({ drawn: false, line: i });
+      } else if (kind === 'activate') {
+        activate(rest);
+      } else if (kind === 'deactivate') {
+        deactivate(rest, i);
+      } else if (kind === 'autonumber') {
+        if (!/^off$/i.test(rest)) ir.autonumber = true;
+      } else {
+        ir.steps.push({ kind: 'block-start', block: kind as SequenceBlockType, label: decodeEntities(rest) });
+        openBlocks.push({ drawn: true, line: i });
+      }
+      continue;
+    }
 
-    const titleMatch = line.match(/^title\s+(.+)$/i);
+    const titleMatch = line.match(/^title(?:\s*:\s*|\s+)(.+)$/i);
     if (titleMatch) {
       ir.title = titleMatch[1].trim();
       continue;
@@ -630,15 +486,20 @@ export function parseSequence(source: string): SequenceIR {
 
     // Participant: `participant ID` or `participant ID as Label` or
     //              `participant "Quoted Name"` or `actor User`.
-    const partMatch = line.match(/^(?:participant|actor)\s+(.+)$/i);
+    const partMatch = line.match(/^(create\s+)?(?:participant|actor)\s+(.+)$/i);
     if (partMatch) {
-      const rest = partMatch[1].trim();
+      if (partMatch[1]) warn(i, '"create" is not supported; the participant is shown from the start');
+      const rest = partMatch[2].trim();
       const asMatch = rest.match(/^(.+?)\s+as\s+(.+)$/i);
       if (asMatch) {
-        ensureParticipant(stripQuotes(asMatch[1].trim()), stripQuotes(asMatch[2].trim()));
+        ensureParticipant(stripQuotes(asMatch[1].trim()), decodeEntities(stripQuotes(asMatch[2].trim())));
       } else {
         ensureParticipant(stripQuotes(rest));
       }
+      continue;
+    }
+    if (/^destroy\s/i.test(line)) {
+      warn(i, '"destroy" is not supported and was ignored');
       continue;
     }
 
@@ -651,25 +512,34 @@ export function parseSequence(source: string): SequenceIR {
         .map((p) => p.trim())
         .filter(Boolean);
       participants.forEach((p) => ensureParticipant(p));
-      const note: SequenceNote = { kind: 'note', side, participants, text: noteMatch[3].trim() };
+      const note: SequenceNote = { kind: 'note', side, participants, text: decodeEntities(noteMatch[3].trim()) };
       ir.steps.push(note);
       continue;
     }
 
     const arrowMatch = matchSequenceArrow(line);
-    if (arrowMatch) {
-      ensureParticipant(arrowMatch.from);
-      ensureParticipant(arrowMatch.to);
-      const msg: SequenceMessage = {
-        kind: 'message',
-        from: arrowMatch.from,
-        to: arrowMatch.to,
-        arrow: arrowMatch.arrow,
-        label: arrowMatch.label,
-      };
-      ir.steps.push(msg);
+    if (!arrowMatch) {
+      warnUnknown(warn, i, line);
+      continue;
     }
+    const { from, to, arrow, label, bidirectional, activation } = arrowMatch;
+    ensureParticipant(from);
+    ensureParticipant(to);
+    const msg: SequenceMessage = { kind: 'message', from, to, arrow, label };
+    if (bidirectional) msg.bidirectional = true;
+    ir.steps.push(msg);
+    // `A->>+B` activates the receiver, `B-->>-A` deactivates the sender.
+    if (activation === '+') activate(to);
+    else if (activation === '-') deactivate(from, i);
   }
+
+  while (openBlocks.length) {
+    const block = openBlocks.pop()!;
+    warn(block.line, 'Block is never closed with "end"');
+    if (block.drawn) ir.steps.push({ kind: 'block-end' });
+  }
+  for (const a of active) a.to = lastStep();
+  if (activations.length) ir.activations = activations;
   return ir;
 }
 
@@ -692,127 +562,175 @@ const CLASS_VISIBILITY: Record<string, ClassVisibility> = {
   '~': 'package',
 };
 
-const CLASS_REL_PATTERNS: { re: RegExp; kind: ClassRelationKind; reversed?: boolean }[] = [
-  { re: /^([\w-]+)\s*<\|--\s*([\w-]+)$/, kind: 'inheritance', reversed: true },
-  { re: /^([\w-]+)\s*--\|>\s*([\w-]+)$/, kind: 'inheritance' },
-  { re: /^([\w-]+)\s*<\|\.\.\s*([\w-]+)$/, kind: 'realization', reversed: true },
-  { re: /^([\w-]+)\s*\.\.\|>\s*([\w-]+)$/, kind: 'realization' },
-  { re: /^([\w-]+)\s*\*--\s*([\w-]+)$/, kind: 'composition' },
-  { re: /^([\w-]+)\s*o--\s*([\w-]+)$/, kind: 'aggregation' },
-  { re: /^([\w-]+)\s*<\.\.\s*([\w-]+)$/, kind: 'dependency', reversed: true },
-  { re: /^([\w-]+)\s*\.\.>\s*([\w-]+)$/, kind: 'dependency' },
-  { re: /^([\w-]+)\s*--\s*([\w-]+)$/, kind: 'association' },
-];
+// `Name`, `my-name`, `ns.Name`, `List~int~` or `` `Any text` ``
+const CLASS_ID = '(?:`[^`]+`|[\\p{L}\\p{N}_.]+(?:-[\\p{L}\\p{N}_.]+)*(?:~[^~\\s]+~+)?)';
+const CLASS_RELATION_RE = new RegExp(
+  `^(${CLASS_ID})\\s*(?:"([^"]*)")?\\s*(<\\||[<*o])?(--|\\.\\.)(\\|>|[>*]|o(?=[\\s"]))?\\s*(?:"([^"]*)")?\\s*(${CLASS_ID})\\s*(?::\\s*(.*))?$`,
+  'u',
+);
+const CLASS_DECL_RE = new RegExp(`^class\\s+(${CLASS_ID})\\s*(?:\\["([^"]*)"\\])?\\s*(?::::\\s*[\\w-]+)?\\s*(\\{.*)?$`, 'u');
+const CLASS_MEMBER_RE = new RegExp(`^(${CLASS_ID})\\s*:\\s*(.+)$`, 'u');
 
-export function parseClassDiagram(source: string): ClassDiagramIR {
+/** `List~List~int~~` → `List<List<int>>` */
+function expandGenerics(text: string): string {
+  let out = text;
+  for (let i = 0; i < 4; i++) {
+    const next = out.replace(/([\w>])~([^~\s][^~]*)~/g, '$1<$2>');
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+export function parseClassDiagram(source: string, warn: Warn = noWarn): ClassDiagramIR {
   const lines = source.split('\n').map((l) => l.trim());
   const classes = new Map<string, ClassNode>();
   const relations: ClassRelation[] = [];
+  let direction: ClassDiagramIR['direction'];
 
-  const ensureClass = (id: string): ClassNode => {
+  const ensureClass = (rawId: string): ClassNode => {
+    const name = rawId.replace(/`/g, '');
+    // `Box~T~` and `Box` are the same class.
+    const id = name.replace(/~.*$/, '');
     let cls = classes.get(id);
     if (!cls) {
       cls = { id, label: id, members: [] };
       classes.set(id, cls);
     }
+    if (name !== id) cls.label = expandGenerics(name);
     return cls;
   };
+  const addMember = (cls: ClassNode, text: string) => {
+    const stereotype = matchStereotype(text);
+    if (stereotype) {
+      cls.stereotype = stereotype;
+      return;
+    }
+    const member = parseClassMember(text);
+    if (member) cls.members.push(member);
+  };
 
-  // Track open `class X { ... }` block
-  let currentClassBody: string | null = null;
+  let body: { cls: ClassNode; line: number } | null = null;
+  let namespaces = 0;
+  let inNote = false;
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
+  for (const [i, line] of lines.entries()) {
     if (!line || line.startsWith('%%')) continue;
     if (/^classdiagram\b/i.test(line)) continue;
-
-    if (currentClassBody) {
-      if (/^\}\s*$/.test(line)) {
-        currentClassBody = null;
-        continue;
-      }
-      const stereotype = matchStereotype(line);
-      if (stereotype) {
-        ensureClass(currentClassBody).stereotype = stereotype;
-        continue;
-      }
-      const member = parseClassMember(line);
-      if (member) ensureClass(currentClassBody).members.push(member);
+    if (inNote) {
+      if (line.includes('"')) inNote = false;
       continue;
     }
 
-    // class X { ... }  — same-line opening
-    const sameLine = line.match(/^class\s+([\w-]+)\s*\{(.*)\}\s*$/);
-    if (sameLine) {
-      const cls = ensureClass(sameLine[1]);
-      const inner = sameLine[2].split(/[;\n]/).map((s) => s.trim()).filter(Boolean);
-      for (const part of inner) {
-        const stereotype = matchStereotype(part);
-        if (stereotype) {
-          cls.stereotype = stereotype;
-          continue;
-        }
-        const m = parseClassMember(part);
-        if (m) cls.members.push(m);
-      }
+    if (body) {
+      if (/^\}\s*$/.test(line)) body = null;
+      else addMember(body.cls, line);
       continue;
     }
 
-    // class X {  — multi-line
-    const open = line.match(/^class\s+([\w-]+)\s*\{$/);
-    if (open) {
-      ensureClass(open[1]);
-      currentClassBody = open[1];
-      continue;
-    }
-
-    // class X — declaration only
-    const decl = line.match(/^class\s+([\w-]+)$/);
+    const decl = line.match(CLASS_DECL_RE);
     if (decl) {
-      ensureClass(decl[1]);
+      const cls = ensureClass(decl[1]);
+      if (decl[2]) cls.label = decodeEntities(decl[2]);
+      const block = decl[3]?.slice(1).trim();
+      if (block === undefined) continue;
+      const closed = block.endsWith('}');
+      for (const part of (closed ? block.slice(0, -1) : block).split(';')) {
+        if (part.trim()) addMember(cls, part.trim());
+      }
+      if (!closed) body = { cls, line: i };
+      continue;
+    }
+
+    const dir = line.match(/^direction\s+(TB|TD|BT|LR|RL)$/i);
+    if (dir) {
+      const d = dir[1].toUpperCase();
+      direction = (d === 'TD' ? 'TB' : d) as FlowDirection;
+      continue;
+    }
+    if (/^namespace\s.*\{$/.test(line)) {
+      warn(i, 'Namespace frames are not drawn; the classes inside are kept');
+      namespaces++;
+      continue;
+    }
+    if (line === '}' && namespaces > 0) {
+      namespaces--;
+      continue;
+    }
+    if (/^note\b/i.test(line)) {
+      warn(i, 'Notes are not supported in class diagrams');
+      inNote = (line.match(/"/g) ?? []).length === 1;
+      continue;
+    }
+    const ignored = line.match(/^(classDef|style|cssClass|click|link|callback)\s/);
+    if (ignored) {
+      warn(i, `"${ignored[1]}" is not supported and was ignored`);
+      continue;
+    }
+    // `<<interface>> Shape`
+    const annotation = line.match(/^(<<[^>]+>>)\s*(\S+)$/);
+    if (annotation) {
+      ensureClass(annotation[2]).stereotype = matchStereotype(annotation[1]);
+      continue;
+    }
+
+    const rel = line.match(CLASS_RELATION_RE);
+    if (rel) {
+      const [, left, leftCard, tail, stroke, head, rightCard, right, label] = rel;
+      const a = ensureClass(left).id;
+      const b = ensureClass(right).id;
+      const relation = classRelation(a, b, tail, stroke === '..', head, leftCard, rightCard);
+      if (label?.trim()) relation.label = decodeEntities(stripQuotes(label.trim()));
+      if (tail && head) warn(i, 'Only one end of a two-way relation is drawn');
+      relations.push(relation);
       continue;
     }
 
     // X : +member  /  X : <<interface>>  — mermaid-style shorthand
-    const memberDecl = line.match(/^([\w-]+)\s*:\s*(.+)$/);
-    if (memberDecl && !line.includes('-->') && !line.includes('--')) {
-      const stereotype = matchStereotype(memberDecl[2]);
-      if (stereotype) {
-        ensureClass(memberDecl[1]).stereotype = stereotype;
-        continue;
-      }
-      const m = parseClassMember(memberDecl[2]);
-      if (m) ensureClass(memberDecl[1]).members.push(m);
+    const memberDecl = line.match(CLASS_MEMBER_RE);
+    if (memberDecl) {
+      addMember(ensureClass(memberDecl[1]), memberDecl[2].trim());
       continue;
     }
-
-    // Try relations (most specific first)
-    let labelPart: string | undefined;
-    let relLine = line;
-    const labelMatch = line.match(/^(.+?)\s*:\s*(.+)$/);
-    if (labelMatch && /(<\|--|--\|>|<\|\.\.|\.\.\|>|\*--|o--|<\.\.|\.\.>|--)/.test(labelMatch[1])) {
-      relLine = labelMatch[1];
-      labelPart = labelMatch[2].trim();
-    }
-    for (const { re, kind, reversed } of CLASS_REL_PATTERNS) {
-      const m = relLine.match(re);
-      if (m) {
-        const a = m[1];
-        const b = m[2];
-        ensureClass(a);
-        ensureClass(b);
-        relations.push({
-          source: reversed ? b : a,
-          target: reversed ? a : b,
-          kind,
-          label: labelPart,
-        });
-        break;
-      }
-    }
+    warnUnknown(warn, i, line);
   }
+  if (body) warn(body.line, `Class "${body.cls.id}" is never closed with "}"`);
 
-  return { type: 'class', classes: [...classes.values()], relations };
+  const ir: ClassDiagramIR = { type: 'class', classes: [...classes.values()], relations };
+  if (direction) ir.direction = direction;
+  return ir;
+}
+
+/** Orient a relation. Inheritance, realization and dependency point at the
+ *  arrow head; composition and aggregation start at the diamond. */
+function classRelation(
+  a: string,
+  b: string,
+  tail: string | undefined,
+  dotted: boolean,
+  head: string | undefined,
+  leftCard: string | undefined,
+  rightCard: string | undefined,
+): ClassRelation {
+  const mark = tail ?? head;
+  const onLeft = tail !== undefined;
+  const isDiamond = mark === '*' || mark === 'o';
+  // The marked end is the source for diamonds, the target for arrows.
+  const flip = mark !== undefined && (isDiamond ? !onLeft : onLeft);
+
+  let kind: ClassRelationKind;
+  if (mark === '*') kind = 'composition';
+  else if (mark === 'o') kind = 'aggregation';
+  else if (mark === '<|' || mark === '|>') kind = dotted ? 'realization' : 'inheritance';
+  else kind = dotted ? 'dependency' : 'association';
+
+  const relation: ClassRelation = { source: flip ? b : a, target: flip ? a : b, kind };
+  if (mark === '<' || mark === '>') relation.directed = true;
+  const sourceCard = flip ? rightCard : leftCard;
+  const targetCard = flip ? leftCard : rightCard;
+  if (sourceCard) relation.sourceCardinality = sourceCard;
+  if (targetCard) relation.targetCardinality = targetCard;
+  return relation;
 }
 
 function matchStereotype(text: string): string | undefined {
@@ -830,8 +748,9 @@ function parseClassMember(text: string): ClassMember | null {
     visibility = CLASS_VISIBILITY[first];
     body = body.slice(1).trim();
   }
-  // Method: ends with parens (with optional return type after)
-  const methodMatch = body.match(/^([\w-]+)\(([^)]*)\)(?:\s*([\w<>[\]]+))?$/);
+  body = expandGenerics(body);
+  // Method: `name(params)`, then optionally `$`/`*` and a return type
+  const methodMatch = body.match(/^([^\s()]+)\((.*)\)\s*[*$]?\s*:?\s*([^()]*?)\s*[*$]?$/);
   if (methodMatch) {
     return {
       kind: 'method',
@@ -842,11 +761,11 @@ function parseClassMember(text: string): ClassMember | null {
     };
   }
   // Attribute: "Type name" OR "name : Type"
-  const colonMatch = body.match(/^([\w-]+)\s*:\s*([\w<>[\]]+)$/);
+  const colonMatch = body.match(/^([\w-]+)\s*:\s*(\S.*)$/);
   if (colonMatch) {
     return { kind: 'attribute', visibility, name: colonMatch[1], returnType: colonMatch[2] };
   }
-  const typeNameMatch = body.match(/^([\w<>[\]]+)\s+([\w-]+)$/);
+  const typeNameMatch = body.match(/^(\w[\w.]*(?:<.*>)?(?:\[\])*\??)\s+([\w-]+)[*$]?$/);
   if (typeNameMatch) {
     return { kind: 'attribute', visibility, name: typeNameMatch[2], returnType: typeNameMatch[1] };
   }
@@ -860,15 +779,28 @@ function parseClassMember(text: string): ClassMember | null {
 //     Still --> Moving : start
 //     Moving --> [*]
 
-export function parseStateDiagram(source: string): StateDiagramIR {
+const STATE_ID = '[\\p{L}\\p{N}_.]+(?:-[\\p{L}\\p{N}_.]+)*';
+const STATE_ARROW_RE = new RegExp(
+  `^(\\[\\*\\]|${STATE_ID})(?::::[\\w-]+)?\\s*-->\\s*(\\[\\*\\]|${STATE_ID})(?::::[\\w-]+)?\\s*(?::\\s*(.*))?$`,
+  'u',
+);
+const STATE_DECL_RE = new RegExp(
+  `^state\\s+(?:"([^"]*)"\\s+as\\s+)?(${STATE_ID})\\s*(?:<<\\s*(\\w+)\\s*>>)?\\s*(\\{)?$`,
+  'u',
+);
+const STATE_LABEL_RE = new RegExp(`^(${STATE_ID})\\s*:\\s*(.+)$`, 'u');
+const STATE_BARE_RE = new RegExp(`^(${STATE_ID})(?::::[\\w-]+)?$`, 'u');
+
+export function parseStateDiagram(source: string, warn: Warn = noWarn): StateDiagramIR {
   const lines = source.split('\n').map((l) => l.trim());
   const states = new Map<string, StateNode>();
   const transitions: StateDiagramIR['transitions'] = [];
+  let direction: StateDiagramIR['direction'];
   // Stack of composite-state ids; top of stack is the current parent.
-  const parentStack: string[] = [];
+  const parentStack: { id: string; line: number }[] = [];
+  let inNote = false;
 
-  const currentParent = (): string | undefined =>
-    parentStack.length > 0 ? parentStack[parentStack.length - 1] : undefined;
+  const currentParent = (): string | undefined => parentStack[parentStack.length - 1]?.id;
 
   // Markers are scoped per composite so each composite gets its own
   // start/end (otherwise [*] inside a composite collapses onto the global
@@ -895,55 +827,91 @@ export function parseStateDiagram(source: string): StateDiagramIR {
     return s;
   };
 
-  for (const line of lines) {
+  for (const [i, line] of lines.entries()) {
     if (!line || line.startsWith('%%')) continue;
     if (/^statediagram(-v2)?\b/i.test(line)) continue;
+    if (inNote) {
+      if (/^end\s+note$/i.test(line)) inNote = false;
+      continue;
+    }
 
-    // Composite state opening: `state X {`
-    const compositeOpen = line.match(/^state\s+([\w-]+)\s*\{$/);
-    if (compositeOpen) {
-      const id = compositeOpen[1];
-      const existing = states.get(id);
-      if (existing) {
-        existing.kind = 'composite';
-      } else {
-        states.set(id, { id, label: id, kind: 'composite', parent: currentParent() });
+    const note = line.match(/^note\s+(?:left|right)\s+of\s+[^:]+(:)?/i);
+    if (note) {
+      warn(i, 'Notes are not supported in state diagrams');
+      inNote = !note[1];
+      continue;
+    }
+
+    // `state X {`, `state "Label" as X`, `state X <<choice>>`
+    const decl = line.match(STATE_DECL_RE);
+    if (decl) {
+      const [, label, id, stereotype, brace] = decl;
+      const s = ensureState(id);
+      if (label) s.label = decodeEntities(label);
+      if (stereotype) {
+        const kind = stereotype.toLowerCase();
+        if (kind === 'choice' || kind === 'fork' || kind === 'join') s.kind = kind;
+        else warn(i, `State type <<${stereotype}>> is not supported, drawn as a plain state`);
       }
-      parentStack.push(id);
+      if (brace) {
+        s.kind = 'composite';
+        parentStack.push({ id, line: i });
+      }
       continue;
     }
-    // Composite close
     if (line === '}') {
-      parentStack.pop();
+      if (!parentStack.pop()) warn(i, 'Ignored "}" without an open state');
+      continue;
+    }
+    if (line === '--') {
+      warn(i, 'Concurrent regions are drawn together, without a divider');
+      continue;
+    }
+    const dir = line.match(/^direction\s+(TB|TD|BT|LR|RL)$/i);
+    if (dir) {
+      const d = dir[1].toUpperCase();
+      const parsed = (d === 'TD' ? 'TB' : d) as FlowDirection;
+      if (parentStack.length === 0) direction = parsed;
+      else if (parsed !== (direction ?? 'TB')) warn(i, `"${line}" inside a state is ignored; the whole diagram shares one direction`);
+      continue;
+    }
+    const ignored = line.match(/^(classDef|class|style|click|hide|scale)\s/);
+    if (ignored) {
+      warn(i, `"${ignored[1]}" is not supported and was ignored`);
       continue;
     }
 
-    const arrow = line.match(/^(\[\*\]|[\w-]+)\s*-->\s*(\[\*\]|[\w-]+)(?:\s*:\s*(.+))?$/);
+    const arrow = line.match(STATE_ARROW_RE);
     if (arrow) {
       const src = arrow[1] === '[*]' ? ensureMarker('start') : ensureState(arrow[1]);
       const tgt = arrow[2] === '[*]' ? ensureMarker('end') : ensureState(arrow[2]);
       transitions.push({
         source: src.id,
         target: tgt.id,
-        label: arrow[3]?.trim(),
+        label: arrow[3]?.trim() ? decodeEntities(arrow[3].trim()) : undefined,
         parent: currentParent(),
       });
       continue;
     }
 
     // State: stateName : description
-    const stateLabel = line.match(/^([\w-]+)\s*:\s*(.+)$/);
+    const stateLabel = line.match(STATE_LABEL_RE);
     if (stateLabel) {
       const s = ensureState(stateLabel[1]);
-      s.label = stateLabel[2].trim();
+      s.label = decodeEntities(stateLabel[2].trim());
       continue;
     }
 
     // Bare state declaration
-    if (/^[\w-]+$/.test(line)) ensureState(line);
+    const bare = line.match(STATE_BARE_RE);
+    if (bare) ensureState(bare[1]);
+    else warnUnknown(warn, i, line);
   }
+  for (const { id, line } of parentStack) warn(line, `State "${id}" is never closed with "}"`);
 
-  return { type: 'state', states: [...states.values()], transitions };
+  const ir: StateDiagramIR = { type: 'state', states: [...states.values()], transitions };
+  if (direction) ir.direction = direction;
+  return ir;
 }
 
 // ── Mermaid erDiagram parser → ParsedSchema ──────────────────────────────
@@ -954,12 +922,40 @@ export function parseStateDiagram(source: string): StateDiagramIR {
 //       string email PK
 //     }
 
-export function parseMermaidERDiagram(source: string): ERDiagramIR {
+const ER_NAME = '(?:"[^"]+"|[\\p{L}\\p{N}_][\\p{L}\\p{N}_.-]*)';
+const ER_BLOCK_RE = new RegExp(`^(${ER_NAME})\\s*(?:\\[([^\\]]+)\\])?\\s*(\\{.*)?$`, 'u');
+const ER_RELATION_RE = new RegExp(
+  `^(${ER_NAME})\\s*(\\|o|\\|\\||\\}o|\\}\\|)(--|\\.\\.)(o\\||\\|\\||o\\{|\\|\\{)\\s*(${ER_NAME})\\s*(?::\\s*(.*))?$`,
+  'u',
+);
+const ER_CARDINALITY: Record<string, DbCardinality> = {
+  '||': 'one', '|o': 'zero-or-one', 'o|': 'zero-or-one', '}|': 'one-or-many', '|{': 'one-or-many', '}o': 'zero-or-many', 'o{': 'zero-or-many',
+};
+
+function parseErColumn(line: string): DbColumn | null {
+  // Column: `type name [PK, FK, UK] ["comment"]`
+  const col = line.match(/^([\p{L}\p{N}_][^\s]*)\s+(\*?[\p{L}\p{N}_][\p{L}\p{N}_.-]*)(?:\s+(.+))?$/u);
+  if (!col) return null;
+  const flags = (col[3] ?? '').replace(/"[^"]*"?/g, '').toUpperCase();
+  const name = col[2].replace(/^\*/, '');
+  return {
+    name,
+    type: col[1],
+    isPK: /\bPK\b/.test(flags) || name !== col[2],
+    isFK: /\bFK\b/.test(flags),
+    isNullable: !/\bNOT NULL\b/.test(flags),
+    isUnique: /\bUK\b/.test(flags) || /\bUNIQUE\b/.test(flags),
+  };
+}
+
+export function parseMermaidERDiagram(source: string, warn: Warn = noWarn): ERDiagramIR {
   const lines = source.split('\n').map((l) => l.trim());
   const tables = new Map<string, DbTable>();
+  const aliases = new Map<string, string>();
   const relations: DbRelation[] = [];
 
-  const ensureTable = (name: string): DbTable => {
+  const ensureTable = (rawName: string): DbTable => {
+    const name = stripQuotes(rawName);
     let t = tables.get(name);
     if (!t) {
       t = { name, columns: [] };
@@ -968,61 +964,77 @@ export function parseMermaidERDiagram(source: string): ERDiagramIR {
     return t;
   };
 
-  let currentTableBody: string | null = null;
+  let body: { table: DbTable; line: number } | null = null;
 
-  for (const line of lines) {
+  for (const [i, line] of lines.entries()) {
     if (!line || line.startsWith('%%')) continue;
     if (/^erdiagram\b/i.test(line)) continue;
 
-    if (currentTableBody) {
-      if (/^\}\s*$/.test(line)) {
-        currentTableBody = null;
-        continue;
+    if (body) {
+      const closed = line.endsWith('}');
+      const content = (closed ? line.slice(0, -1) : line).trim();
+      if (content) {
+        const column = parseErColumn(content);
+        if (column) body.table.columns.push(column);
+        else warnUnknown(warn, i, line);
       }
-      // Column: "type name [PK|FK]" or "type name PK,FK"
-      const col = line.match(/^([\w-]+)\s+([\w-]+)(?:\s+(.+))?$/);
-      if (col) {
-        const flags = (col[3] ?? '').toUpperCase();
-        const column: DbColumn = {
-          name: col[2],
-          type: col[1],
-          isPK: /\bPK\b/.test(flags),
-          isFK: /\bFK\b/.test(flags),
-          isNullable: !/\bNOT NULL\b/.test(flags),
-          isUnique: /\bUK\b/.test(flags) || /\bUNIQUE\b/.test(flags),
-        };
-        ensureTable(currentTableBody).columns.push(column);
-      }
+      if (closed) body = null;
       continue;
     }
 
-    // Table block opening:  TABLE { ... }
-    const blockOpen = line.match(/^([A-Z][\w-]*)\s*\{$/);
-    if (blockOpen) {
-      ensureTable(blockOpen[1]);
-      currentTableBody = blockOpen[1];
-      continue;
-    }
-
-    // Relation:  CUSTOMER ||--o{ ORDER : places  or  ORDER : "free text"
-    const rel = line.match(/^([A-Z][\w-]*)\s+([|}{o\-.]+)\s+([A-Z][\w-]*)\s*:\s*(.+)$/);
+    const rel = line.match(ER_RELATION_RE);
     if (rel) {
-      const fromTable = rel[1];
-      const toTable = rel[3];
-      const cardinality = rel[2];
-      ensureTable(fromTable);
-      ensureTable(toTable);
+      const [, from, fromCard, stroke, toCard, to, label] = rel;
+      const fromTable = ensureTable(from).name;
+      const toTable = ensureTable(to).name;
       // Use the relation label as the FK column name surrogate. Strip
       // surrounding quotes so `: "free text"` doesn't render with the
       // quotes visible in the SVG.
-      const labelText = stripQuotes(rel[4].trim());
+      const labelText = decodeEntities(stripQuotes((label ?? '').trim()));
       relations.push({
         fromTable,
         fromCol: labelText,
         toTable,
         toCol: labelText,
-        nullable: cardinality.includes('o'),
+        nullable: fromCard.includes('o') || toCard.includes('o'),
+        cardinality: { from: ER_CARDINALITY[fromCard], to: ER_CARDINALITY[toCard] },
+        identifying: stroke === '--',
       });
+      continue;
+    }
+
+    if (/^(direction|style|classDef|class)\s/.test(line)) {
+      warn(i, `"${line.split(/\s/)[0]}" is not supported and was ignored`);
+      continue;
+    }
+
+    // Table, alone or opening a block: `ORDER`, `ORDER {`, `o["Order"] {`
+    const block = line.match(ER_BLOCK_RE);
+    if (block) {
+      const table = ensureTable(block[1]);
+      if (block[2]) aliases.set(table.name, stripQuotes(block[2].trim()));
+      const content = block[3]?.slice(1).trim();
+      if (content === undefined) continue;
+      if (!content) {
+        body = { table, line: i };
+        continue;
+      }
+      // One-line block: columns cannot be told apart reliably.
+      if (content !== '}') warn(i, `Put each column of "${table.name}" on its own line`);
+      if (!content.endsWith('}')) body = { table, line: i };
+      continue;
+    }
+    warnUnknown(warn, i, line);
+  }
+  if (body) warn(body.line, `Table "${body.table.name}" is never closed with "}"`);
+
+  // `o["Order"]`: show the alias, which is also what relations refer to.
+  for (const [id, alias] of aliases) {
+    if (tables.has(alias)) continue;
+    tables.get(id)!.name = alias;
+    for (const r of relations) {
+      if (r.fromTable === id) r.fromTable = alias;
+      if (r.toTable === id) r.toTable = alias;
     }
   }
 
@@ -1052,11 +1064,13 @@ interface GanttIntermediate {
   id: string;
   label: string;
   status: GanttItemStatus;
-  /** Either an ISO date or `after <id>`; resolved in pass 2. */
-  startSpec: string;
+  /** Either an ISO date or `after <id>`; resolved in pass 2. Without one the
+   *  task starts when the previous task ends. */
+  startSpec?: string;
   /** `<n>d`, `<n>h`, or an ISO date marking the end. */
   durationOrEnd: string;
   section?: string;
+  line: number;
 }
 
 const STATUS_TOKENS: Record<string, GanttItemStatus> = {
@@ -1066,14 +1080,14 @@ const STATUS_TOKENS: Record<string, GanttItemStatus> = {
   milestone: 'milestone',
 };
 
-export function parseGantt(source: string): GanttDiagramIR {
+export function parseGantt(source: string, warn: Warn = noWarn): GanttDiagramIR {
   const lines = source.split('\n').map((l) => l.trim());
   const ir: GanttDiagramIR = { type: 'gantt', tasks: [] };
   const intermediates: GanttIntermediate[] = [];
   let currentSection: string | undefined;
   let anonCounter = 0;
 
-  for (const line of lines) {
+  for (const [i, line] of lines.entries()) {
     if (!line || line.startsWith('%%')) continue;
     if (/^gantt\b/i.test(line)) continue;
     const titleMatch = line.match(/^title\s+(.+)$/i);
@@ -1084,6 +1098,9 @@ export function parseGantt(source: string): GanttDiagramIR {
     const dateMatch = line.match(/^dateFormat\s+(.+)$/i);
     if (dateMatch) {
       ir.dateFormat = dateMatch[1].trim();
+      if (!ir.dateFormat.startsWith('YYYY-MM-DD')) {
+        warn(i, `dateFormat ${ir.dateFormat} is not supported; write dates as YYYY-MM-DD`);
+      }
       continue;
     }
     const axisMatch = line.match(/^axisFormat\s+(.+)$/i);
@@ -1097,10 +1114,17 @@ export function parseGantt(source: string): GanttDiagramIR {
       continue;
     }
     // Skip directives we don't model
-    if (/^(excludes|includes|todayMarker|click|tickInterval|weekday)\b/i.test(line)) continue;
+    const directive = line.match(/^(excludes|includes|todayMarker|click|tickInterval|weekday|weekend|topAxis|inclusiveEndDates)\b/i);
+    if (directive) {
+      warn(i, `"${directive[1]}" is not supported and was ignored`);
+      continue;
+    }
 
     const taskMatch = line.match(GANTT_TASK_LINE_RE);
-    if (!taskMatch) continue;
+    if (!taskMatch) {
+      warnUnknown(warn, i, line);
+      continue;
+    }
     const label = taskMatch[1].trim();
     const parts = taskMatch[2].split(',').map((p) => p.trim()).filter(Boolean);
     if (parts.length === 0) continue;
@@ -1129,7 +1153,18 @@ export function parseGantt(source: string): GanttDiagramIR {
         continue;
       }
     }
-    if (!startSpec || !durationOrEnd) continue;
+    // `Task :5d` / `Task :id, 5d` give only a duration.
+    if (startSpec && !durationOrEnd && !isDateLike(startSpec) && !/^after\s/i.test(startSpec)) {
+      durationOrEnd = startSpec;
+      startSpec = undefined;
+    }
+    if (!durationOrEnd) {
+      if (status !== 'milestone' || !startSpec) {
+        warn(i, `Skipped task without a duration: ${quoteSource(line)}`);
+        continue;
+      }
+      durationOrEnd = '0d';
+    }
     intermediates.push({
       id: id ?? `__gantt_${anonCounter++}`,
       label,
@@ -1137,19 +1172,33 @@ export function parseGantt(source: string): GanttDiagramIR {
       startSpec,
       durationOrEnd,
       section: currentSection,
+      line: i,
     });
   }
 
   // Pass 2: resolve `after <id>` and durations into ISO start/end.
   const byId = new Map<string, GanttTask>();
   for (const it of intermediates) {
-    const start = resolveGanttDate(it.startSpec, byId);
-    if (!start) continue;
+    const previous = ir.tasks[ir.tasks.length - 1];
+    const start = it.startSpec
+      ? resolveGanttDate(it.startSpec, byId)
+      : previous
+        ? new Date(previous.end)
+        : null;
+    if (!start) {
+      warn(it.line, it.startSpec
+        ? `Skipped task ${quoteSource(it.label)}: cannot resolve its start "${it.startSpec}"`
+        : `Skipped task ${quoteSource(it.label)}: the first task needs a start date`);
+      continue;
+    }
     let end = resolveGanttDate(it.durationOrEnd, byId);
     if (!end) {
       end = applyGanttDuration(start, it.durationOrEnd);
     }
-    if (!end) continue;
+    if (!end) {
+      warn(it.line, `Skipped task ${quoteSource(it.label)}: cannot read its duration "${it.durationOrEnd}"`);
+      continue;
+    }
     if (it.status === 'milestone') end = start;
     const task: GanttTask = {
       id: it.id,
@@ -1190,32 +1239,26 @@ function resolveGanttDate(spec: string, byId: Map<string, GanttTask>): Date | nu
 }
 
 function applyGanttDuration(start: Date, dur: string): Date | null {
-  const m = dur.match(/^(\d+(?:\.\d+)?)\s*(d|h|w|m|y)$/i);
+  const m = dur.match(/^(\d+(?:\.\d+)?)\s*(ms|[smhdwMy])$/);
   if (!m) return null;
   const n = parseFloat(m[1]);
-  const unit = m[2].toLowerCase();
+  // Months and years follow the calendar, the rest are fixed lengths.
   const result = new Date(start);
-  switch (unit) {
-    case 'h':
-      result.setHours(result.getHours() + n);
-      break;
-    case 'd':
-      result.setDate(result.getDate() + n);
-      break;
-    case 'w':
-      result.setDate(result.getDate() + n * 7);
-      break;
-    case 'm':
-      result.setMonth(result.getMonth() + n);
-      break;
-    case 'y':
-      result.setFullYear(result.getFullYear() + n);
-      break;
-    default:
-      return null;
-  }
+  if (m[2] === 'M') result.setMonth(result.getMonth() + n);
+  else if (m[2] === 'y') result.setFullYear(result.getFullYear() + n);
+  else result.setTime(result.getTime() + n * GANTT_UNIT_MS[m[2]]);
   return result;
 }
+
+// As in mermaid, `m` is minutes and `M` is months.
+const GANTT_UNIT_MS: Record<string, number> = {
+  ms: 1,
+  s: 1000,
+  m: 60_000,
+  h: 3_600_000,
+  d: 86_400_000,
+  w: 7 * 86_400_000,
+};
 
 function toIsoDay(d: Date): string {
   return d.toISOString();
@@ -1231,13 +1274,14 @@ function toIsoDay(d: Date): string {
 //       2003 : MySpace
 //       2004 : Facebook : Gmail
 
-export function parseTimeline(source: string): TimelineIR {
+export function parseTimeline(source: string, warn: Warn = noWarn): TimelineIR {
   const lines = source.split('\n');
   const ir: TimelineIR = { type: 'timeline', events: [] };
   let currentSection: string | undefined;
   let counter = 0;
+  let lastPeriod: string | undefined;
 
-  for (const rawLine of lines) {
+  for (const [i, rawLine] of lines.entries()) {
     const line = rawLine.trim();
     if (!line || line.startsWith('%%')) continue;
     if (/^timeline\b/i.test(line)) continue;
@@ -1251,18 +1295,18 @@ export function parseTimeline(source: string): TimelineIR {
       currentSection = sectionMatch[1].trim();
       continue;
     }
-    // `period : event [: event2 : event3]`
-    const parts = line.split(':').map((p) => p.trim()).filter(Boolean);
-    if (parts.length < 2) continue;
-    const period = parts[0];
-    for (let i = 1; i < parts.length; i++) {
-      const event: TimelineEvent = {
-        id: `__tl_${counter++}`,
-        period,
-        text: parts[i],
-        section: currentSection,
-      };
-      ir.events.push(event);
+    // `period : event [: event2 : event3]`; a line starting with `:` adds
+    // events to the previous period.
+    const parts = line.split(/:(?=\s|$)/).map((p) => p.trim());
+    const period = parts.shift() || lastPeriod;
+    const texts = parts.filter(Boolean);
+    if (!period || texts.length === 0) {
+      warnUnknown(warn, i, line);
+      continue;
+    }
+    lastPeriod = period;
+    for (const text of texts) {
+      ir.events.push({ id: `__tl_${counter++}`, period, text, section: currentSection });
     }
   }
   return ir;
@@ -1282,25 +1326,26 @@ export function parseTimeline(source: string): TimelineIR {
 // Uses leading-whitespace indentation to determine parent/child links.
 
 const MINDMAP_SHAPE_PATTERNS: { re: RegExp; shape: MindmapShape }[] = [
-  { re: /^([\w-]*)\(\(([^)]*)\)\)$/, shape: 'circle' }, // ((text))
-  { re: /^([\w-]*)\)\)([^(]*)\(\($/, shape: 'bang' }, // ))text(( bang
-  { re: /^([\w-]*)\)([^(]*)\($/, shape: 'cloud' }, // )text( cloud
-  { re: /^([\w-]*)\{\{([^}]*)\}\}$/, shape: 'hexagon' }, // {{text}}
-  { re: /^([\w-]*)\(([^)]*)\)$/, shape: 'rounded' }, // (text)
-  { re: /^([\w-]*)\[([^\]]*)\]$/, shape: 'square' }, // [text]
+  { re: /^([\w-]*)\(\((.*)\)\)$/, shape: 'circle' }, // ((text))
+  { re: /^([\w-]*)\)\)(.*)\(\($/, shape: 'bang' }, // ))text(( bang
+  { re: /^([\w-]*)\)(.*)\($/, shape: 'cloud' }, // )text( cloud
+  { re: /^([\w-]*)\{\{(.*)\}\}$/, shape: 'hexagon' }, // {{text}}
+  { re: /^([\w-]*)\((.*)\)$/, shape: 'rounded' }, // (text)
+  { re: /^([\w-]*)\[(.*)\]$/, shape: 'square' }, // [text]
 ];
 
 interface RawMindmapLine {
   indent: number;
   raw: string;
+  line: number;
 }
 
-export function parseMindmap(source: string): MindmapIR {
+export function parseMindmap(source: string, warn: Warn = noWarn): MindmapIR {
   const rawLines = source.split('\n');
   const stripped: RawMindmapLine[] = [];
 
   let inHeader = true;
-  for (const line of rawLines) {
+  for (const [i, line] of rawLines.entries()) {
     if (line.trim().length === 0) continue;
     if (inHeader && /^\s*mindmap\b/i.test(line)) {
       inHeader = false;
@@ -1309,13 +1354,13 @@ export function parseMindmap(source: string): MindmapIR {
     inHeader = false;
     if (line.trim().startsWith('%%')) continue;
     const indent = (line.match(/^\s*/)?.[0]?.length ?? 0);
-    stripped.push({ indent, raw: line.trim() });
+    stripped.push({ indent, raw: line.trim(), line: i });
   }
 
   if (stripped.length === 0) {
     return {
       type: 'mindmap',
-      root: { id: '__mm_0', label: 'Mindmap', shape: 'default', children: [] },
+      root: { id: '__mm_empty', label: 'Mindmap', shape: 'default', children: [] },
     };
   }
 
@@ -1335,7 +1380,7 @@ export function parseMindmap(source: string): MindmapIR {
     for (const { re, shape: s } of MINDMAP_SHAPE_PATTERNS) {
       const m = label.match(re);
       if (m) {
-        label = m[2].trim() || m[1].trim();
+        label = stripQuotes(m[2].trim()) || m[1].trim();
         shape = s;
         break;
       }
@@ -1356,8 +1401,19 @@ export function parseMindmap(source: string): MindmapIR {
   const stack: { indent: number; node: MindmapNode }[] = [{ indent: rootEntry.indent, node: root }];
 
   for (let i = 1; i < stripped.length; i++) {
-    const { indent, raw } = stripped[i];
+    const { indent, raw, line } = stripped[i];
+    // On a line of their own, these decorate the node above.
+    const icon = raw.match(/^::icon\(([^)]+)\)$/);
+    if (icon) {
+      stack[stack.length - 1].node.icon = icon[1].trim();
+      continue;
+    }
+    if (raw.startsWith(':::')) {
+      warn(line, `Class ${quoteSource(raw)} is not supported and was ignored`);
+      continue;
+    }
     while (stack.length > 0 && stack[stack.length - 1].indent >= indent) stack.pop();
+    if (stack.length === 0) warn(line, `A mindmap has one root; ${quoteSource(raw)} was placed under it`);
     const parent = stack.length > 0 ? stack[stack.length - 1].node : root;
     const node = makeNode(raw);
     parent.children.push(node);
@@ -1376,15 +1432,17 @@ export function parseMindmap(source: string): MindmapIR {
 
 const ARCH_DECL_RE =
   /^(group|service)\s+([\w-]+)\s*(?:\(([^)]+)\))?\s*(?:\[([^\]]+)\])?\s*(?:in\s+([\w-]+))?\s*$/i;
+// `db:L -- R:web`, `db{group}:B --> T:web`, `db:R -[label]- L:web`
 const ARCH_EDGE_RE =
-  /^([\w-]+)(?::([LRTB]))?\s*(?:--|<-->|<--|-->|<-|->)\s*(?:([LRTB]):)?([\w-]+)(?:\s*\[([^\]]+)\])?$/i;
+  /^([\w-]+?)(?:\{group\})?(?::([LRTB]))?\s*(<?-(?:\[([^\]]*)\])?->?|<-|->)\s*(?:([LRTB]):)?([\w-]+)(?:\{group\})?(?:\s*\[([^\]]+)\])?$/i;
 
-export function parseArchitecture(source: string): ArchitectureIR {
+export function parseArchitecture(source: string, warn: Warn = noWarn): ArchitectureIR {
   const lines = source.split('\n').map((l) => l.trim());
   const nodes: ArchitectureNode[] = [];
   const edges: ArchitectureEdge[] = [];
+  const edgeLines = new Map<ArchitectureEdge, number>();
 
-  for (const line of lines) {
+  for (const [i, line] of lines.entries()) {
     if (!line || line.startsWith('%%')) continue;
     if (/^architecture(-beta)?\b/i.test(line)) continue;
     if (/^title\b/i.test(line)) continue;
@@ -1395,7 +1453,7 @@ export function parseArchitecture(source: string): ArchitectureIR {
       nodes.push({
         id,
         kind: kind.toLowerCase() === 'group' ? 'group' : 'service',
-        label: label?.trim() || id,
+        label: stripQuotes(label?.trim() ?? '') || id,
         icon: icon?.trim() || undefined,
         parent: parent?.trim() || undefined,
       });
@@ -1403,14 +1461,23 @@ export function parseArchitecture(source: string): ArchitectureIR {
     }
     const edge = line.match(ARCH_EDGE_RE);
     if (edge) {
-      const [, source, sourceSide, targetSide, target, label] = edge;
-      edges.push({
+      const [, source, sourceSide, link, inlineLabel, targetSide, target, label] = edge;
+      const parsed: ArchitectureEdge = {
         source,
         target,
         sourceSide: (sourceSide?.toUpperCase() as ArchSide | undefined) ?? undefined,
         targetSide: (targetSide?.toUpperCase() as ArchSide | undefined) ?? undefined,
-        label: label?.trim() || undefined,
-      });
+        label: (inlineLabel ?? label)?.trim() || undefined,
+        arrow: link.startsWith('<') ? (link.endsWith('>') ? 'both' : 'source') : link.endsWith('>') ? 'target' : 'none',
+      };
+      edges.push(parsed);
+      edgeLines.set(parsed, i);
+    } else warnUnknown(warn, i, line);
+  }
+  const known = new Set(nodes.map((n) => n.id));
+  for (const e of edges) {
+    for (const id of [e.source, e.target]) {
+      if (!known.has(id)) warn(edgeLines.get(e)!, `Edge not drawn: "${id}" is not declared as a service or group`);
     }
   }
   return { type: 'architecture', nodes, edges };
@@ -1426,10 +1493,17 @@ export function parseArchitecture(source: string): ArchitectureIR {
 //     System_Boundary(b1, "Org") { ... }
 
 const C4_VARIANT_RE = /^C4(Context|Container|Component|Deployment)\b/i;
-const C4_ELEMENT_RE =
-  /^([A-Z][\w_]*)\s*\(\s*([^,)]+)(?:\s*,\s*"([^"]*)")?(?:\s*,\s*"([^"]*)")?(?:\s*,\s*"([^"]*)")?(?:\s*,\s*"([^"]*)")?\s*\)\s*\{?\s*$/;
-const C4_REL_RE =
-  /^(Rel|BiRel|Rel_Back|Rel_Up|Rel_Down|Rel_Left|Rel_Right)\s*\(\s*([\w_]+)\s*,\s*([\w_]+)\s*(?:,\s*"([^"]*)")?(?:\s*,\s*"([^"]*)")?\s*\)\s*$/i;
+const C4_CALL_RE = /^([A-Za-z]\w*)\s*\((.*)\)\s*(\{?)\s*$/;
+const C4_REL_NAMES = /^(?:Bi)?Rel(?:_(?:Back|Up|Down|Left|Right|U|D|L|R|Neighbor|Back_Neighbor))?$/i;
+
+/** Split call arguments on commas outside quotes. `$tags="x"` style named
+ *  arguments are dropped, quotes removed. */
+function c4Args(text: string): string[] {
+  return (text.match(/(?:"[^"]*"|[^,"])+/g) ?? [])
+    .map((a) => a.trim())
+    .filter((a) => !a.startsWith('$'))
+    .map(stripQuotes);
+}
 
 const C4_KIND_MAP: Record<string, C4ElementKind> = {
   Person: 'person',
@@ -1455,9 +1529,14 @@ const C4_KIND_MAP: Record<string, C4ElementKind> = {
   Enterprise_Boundary: 'enterprise-boundary',
   Node: 'node',
   Deployment_Node: 'node',
+  Node_L: 'node',
+  Node_R: 'node',
+  ContainerQueue_Ext: 'container-queue',
+  ComponentDb_Ext: 'component-db',
+  ComponentQueue_Ext: 'component-queue',
 };
 
-export function parseC4(source: string): C4IR {
+export function parseC4(source: string, warn: Warn = noWarn): C4IR {
   const lines = source.split('\n').map((l) => l.trim());
   const elements: C4Element[] = [];
   const relations: C4IR['relations'] = [];
@@ -1465,8 +1544,7 @@ export function parseC4(source: string): C4IR {
   let title: string | undefined;
   const boundaryStack: string[] = [];
 
-  for (const rawLine of lines) {
-    let line = rawLine;
+  for (const [i, line] of lines.entries()) {
     if (!line || line.startsWith('%%')) continue;
     const v = line.match(C4_VARIANT_RE);
     if (v) {
@@ -1489,36 +1567,41 @@ export function parseC4(source: string): C4IR {
       continue;
     }
 
-    const rel = line.match(C4_REL_RE);
-    if (rel) {
-      const [, , src, tgt, label, technology] = rel;
-      relations.push({ source: src, target: tgt, label, technology });
+    const call = line.match(C4_CALL_RE);
+    if (!call) {
+      warnUnknown(warn, i, line);
+      continue;
+    }
+    const [, name, argText, brace] = call;
+    const [id, ...args] = c4Args(argText);
+
+    if (C4_REL_NAMES.test(name)) {
+      const [target, label, technology] = args;
+      const back = /^Rel_Back/i.test(name);
+      relations.push({ source: back ? target : id, target: back ? id : target, label, technology });
       continue;
     }
 
-    const el = line.match(C4_ELEMENT_RE);
-    if (el) {
-      const [, type, id, ...rest] = el;
-      const kind = C4_KIND_MAP[type] ?? 'system';
-      const label = rest[0] ?? id;
-      // For boundaries: label is the only string after id
-      // For elements with tech: order is label, technology, description
-      const isBoundary = kind.endsWith('boundary') || kind === 'node';
-      const technology = !isBoundary ? rest[1] : undefined;
-      const description = !isBoundary ? rest[2] : rest[1];
-      elements.push({
-        id,
-        kind,
-        label: label.trim(),
-        technology: technology?.trim(),
-        description: description?.trim(),
-        parent: boundaryStack.length > 0 ? boundaryStack[boundaryStack.length - 1] : undefined,
-      });
-      // If this line opens a boundary (ends with `{`), push it.
-      if (line.endsWith('{') && isBoundary) {
-        boundaryStack.push(id);
-      }
+    const kind = C4_KIND_MAP[name];
+    if (!kind) {
+      if (/^Update/.test(name)) warn(i, `"${name}" is not supported and was ignored`);
+      else warnUnknown(warn, i, line);
+      if (brace) boundaryStack.push(boundaryStack[boundaryStack.length - 1] ?? '');
+      continue;
     }
+    // Containers and components carry a technology before the description;
+    // people and systems do not. Boundaries only have a label.
+    const isBoundary = kind.endsWith('boundary') || kind === 'node';
+    const hasTechnology = /^(?:container|component)/.test(kind) && !isBoundary;
+    elements.push({
+      id,
+      kind,
+      label: (args[0] ?? id).trim(),
+      technology: (hasTechnology && args[1]?.trim()) || undefined,
+      description: (isBoundary || hasTechnology ? args[2] : args[1])?.trim() || undefined,
+      parent: boundaryStack[boundaryStack.length - 1] || undefined,
+    });
+    if (brace) boundaryStack.push(id);
   }
   return { type: 'c4', variant, title, elements, relations };
 }
@@ -1533,12 +1616,12 @@ export function parseC4(source: string): C4IR {
 //     checkout main
 //     merge develop
 
-export function parseGitGraph(source: string): GitGraphIR {
+export function parseGitGraph(source: string, warn: Warn = noWarn): GitGraphIR {
   const lines = source.split('\n').map((l) => l.trim());
   const ops: GitGraphOp[] = [];
   let title: string | undefined;
 
-  for (const line of lines) {
+  for (const [i, line] of lines.entries()) {
     if (!line || line.startsWith('%%')) continue;
     if (/^gitgraph\b/i.test(line) || /^---/.test(line)) continue;
     const titleMatch = line.match(/^title:\s*(.+)$/i) || line.match(/^title\s+(.+)$/i);
@@ -1562,25 +1645,25 @@ export function parseGitGraph(source: string): GitGraphIR {
       });
       continue;
     }
-    const branch = line.match(/^branch\s+([\w/-]+)/i);
+    const branch = line.match(/^branch\s+"?([\w./-]+)/i);
     if (branch) {
       ops.push({ kind: 'branch', name: branch[1] });
       continue;
     }
-    const checkout = line.match(/^(?:checkout|switch)\s+([\w/-]+)/i);
+    const checkout = line.match(/^(?:checkout|switch)\s+"?([\w./-]+)/i);
     if (checkout) {
       ops.push({ kind: 'checkout', name: checkout[1] });
       continue;
     }
-    const merge = line.match(/^merge\s+([\w/-]+)(?:\s+tag:\s*"([^"]+)")?/i);
+    const merge = line.match(/^merge\s+"?([\w./-]+)"?(?:.*?\btag:\s*"([^"]+)")?/i);
     if (merge) {
       ops.push({ kind: 'merge', from: merge[1], tag: merge[2] });
       continue;
     }
-    const cherry = line.match(/^cherry-pick\s+id:\s*"([^"]+)"/i);
+    const cherry = line.match(/^cherry-pick\b.*?\bid:\s*"([^"]+)"/i);
     if (cherry) {
       ops.push({ kind: 'cherry-pick', commitId: cherry[1] });
-    }
+    } else warnUnknown(warn, i, line);
   }
   return { type: 'gitgraph', title, ops };
 }

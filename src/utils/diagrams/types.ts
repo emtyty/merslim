@@ -29,7 +29,13 @@ export interface DbRelation {
   toTable: string;
   toCol: string;
   nullable: boolean;
+  /** Crow's-foot cardinality at each end. */
+  cardinality?: { from: DbCardinality; to: DbCardinality };
+  /** Identifying relations (`--`) draw solid, others (`..`) dashed. */
+  identifying?: boolean;
 }
+
+export type DbCardinality = 'one' | 'zero-or-one' | 'one-or-many' | 'zero-or-many';
 
 export interface DbTable {
   name: string;
@@ -58,6 +64,26 @@ export type NodeKind =
   | 'icon' // a node whose primary identity IS the icon (cloud logo, etc.)
   | 'plain';
 
+/** Outline of a flowchart node when it differs from the default for its kind. */
+export type NodeShape =
+  | 'stadium'
+  | 'hexagon'
+  | 'parallelogram'
+  | 'parallelogram-alt'
+  | 'trapezoid'
+  | 'trapezoid-alt'
+  | 'double-circle'
+  | 'flag';
+
+/** Colors set by the author through `style` / `classDef`. */
+export interface StyleIR {
+  fill?: string;
+  stroke?: string;
+  color?: string;
+  strokeWidth?: string;
+  strokeDasharray?: string;
+}
+
 export interface NodeIR {
   /** Stable id used by edges to refer to this node. */
   id: string;
@@ -70,6 +96,10 @@ export interface NodeIR {
   icon?: string;
   /** Optional subgraph this node belongs to. Maps to a cluster/group. */
   subgraph?: string;
+  /** Outline override; when absent the kind decides. */
+  shape?: NodeShape;
+  /** Author-supplied colors, overriding the kind's palette. */
+  style?: StyleIR;
   /** Free-form metadata for renderer-specific extensions. */
   meta?: Record<string, unknown>;
 }
@@ -88,6 +118,8 @@ export interface EdgeIR {
   kind?: EdgeKind;
   /** Arrow head style on each end. Default: source=none, target=arrow. */
   arrow?: { source?: EdgeArrow; target?: EdgeArrow };
+  /** Minimum number of ranks the edge spans (`A ----> B` is 3). Default: 1. */
+  minLength?: number;
 }
 
 export type FlowDirection = 'TB' | 'BT' | 'LR' | 'RL';
@@ -95,6 +127,8 @@ export type FlowDirection = 'TB' | 'BT' | 'LR' | 'RL';
 export interface SubgraphIR {
   id: string;
   label: string;
+  /** Author-supplied frame colors. */
+  style?: StyleIR;
   /** Optional nested subgraphs. */
   subgraphs?: SubgraphIR[];
 }
@@ -173,6 +207,8 @@ export interface SequenceMessage {
   to: string;
   arrow: SequenceArrow;
   label: string;
+  /** Arrow heads on both ends (`<<->>`). */
+  bidirectional?: boolean;
 }
 export interface SequenceNote {
   kind: 'note';
@@ -181,13 +217,43 @@ export interface SequenceNote {
   participants: string[];
   text: string;
 }
-export type SequenceStep = SequenceMessage | SequenceNote;
+export type SequenceBlockType = 'loop' | 'alt' | 'opt' | 'par' | 'critical' | 'break';
+/** Opens a frame around the steps up to the matching `block-end`. */
+export interface SequenceBlockStart {
+  kind: 'block-start';
+  block: SequenceBlockType;
+  label: string;
+}
+/** Starts another branch of the enclosing frame (`else`, `and`, `option`). */
+export interface SequenceBlockBranch {
+  kind: 'block-branch';
+  label: string;
+}
+export interface SequenceBlockEnd {
+  kind: 'block-end';
+}
+export type SequenceStep =
+  | SequenceMessage
+  | SequenceNote
+  | SequenceBlockStart
+  | SequenceBlockBranch
+  | SequenceBlockEnd;
+
+/** A participant being active between two steps (indexes into `steps`). */
+export interface SequenceActivation {
+  participant: string;
+  from: number;
+  to: number;
+}
 
 export interface SequenceIR {
   type: 'sequence';
   title?: string;
   participants: SequenceParticipant[];
   steps: SequenceStep[];
+  /** Number the messages, as requested with `autonumber`. */
+  autonumber?: boolean;
+  activations?: SequenceActivation[];
 }
 
 /** Discriminated union of every native IR type the renderer registry knows
@@ -229,12 +295,19 @@ export interface ClassRelation {
   target: string;
   kind: ClassRelationKind;
   label?: string;
+  /** An association with an arrow head (`A --> B`). */
+  directed?: boolean;
+  /** Cardinality text next to each end, e.g. `1` or `0..*`. */
+  sourceCardinality?: string;
+  targetCardinality?: string;
 }
 
 export interface ClassDiagramIR {
   type: 'class';
   classes: ClassNode[];
   relations: ClassRelation[];
+  /** Layout direction. Default: TB. */
+  direction?: FlowDirection;
 }
 
 // ── State diagram IR (rendered with ReactFlow) ──────────────────────────
@@ -243,7 +316,7 @@ export interface StateNode {
   id: string;
   label: string;
   /** Special states: [*] start/end markers; `composite` wraps nested states. */
-  kind: 'state' | 'start' | 'end' | 'choice' | 'composite';
+  kind: 'state' | 'start' | 'end' | 'choice' | 'fork' | 'join' | 'composite';
   /** Parent composite-state id; top-level states have none. */
   parent?: string;
 }
@@ -261,6 +334,8 @@ export interface StateDiagramIR {
   type: 'state';
   states: StateNode[];
   transitions: StateTransition[];
+  /** Layout direction. Default: TB. */
+  direction?: FlowDirection;
 }
 
 // ── Gantt diagram IR (rendered with vis-timeline) ───────────────────────
@@ -352,6 +427,8 @@ export interface ArchitectureEdge {
   target: string;
   sourceSide?: ArchSide;
   targetSide?: ArchSide;
+  /** Which ends carry an arrow head. Default: target. */
+  arrow?: 'none' | 'source' | 'target' | 'both';
   label?: string;
 }
 
@@ -468,12 +545,25 @@ export type RecognizedDiagramType =
   | 'architecture'
   | 'unsupported';
 
+/** Something in the source that was skipped or simplified. The diagram still
+ *  renders, but may not show everything the author wrote. */
+export interface ParseWarning {
+  /** 1-based line in the original source. */
+  line: number;
+  message: string;
+}
+
 /** A successful parse: the inferred type plus its IR. Every recognized type
  *  has a native renderer, so `ir` is always populated when `ok === true`. */
 export interface ParseSuccess {
   ok: true;
   type: DiagramType;
   ir: DiagramIR;
+  /** Empty when every line of the source was understood. */
+  warnings: ParseWarning[];
+  /** `title:` from the frontmatter, for diagram types without a title of
+   *  their own. Types that have one carry it in the IR instead. */
+  title?: string;
 }
 
 export interface ParseFailure {

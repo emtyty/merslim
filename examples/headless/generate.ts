@@ -9,32 +9,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  asciiFromIR,
-  buildArchitectureSvg,
-  buildC4Svg,
-  buildGanttSvg,
-  buildGitGraphSvg,
-  buildJourneySvg,
-  buildPieSvg,
-  buildQuadrantSvg,
-  buildTimelineSvg,
-  classToSvg,
-  erToSvg,
-  flowchartToSvg,
-  parseToIR,
-  type ArchitectureIR,
-  type C4IR,
-  type ClassDiagramIR,
-  type ERDiagramIR,
-  type FlowchartIR,
-  type GanttDiagramIR,
-  type GitGraphIR,
-  type JourneyIR,
-  type PieChartIR,
-  type QuadrantChartIR,
-  type TimelineIR,
-} from 'merslim';
+import { asciiFromIR, parseToIR, svgFromIR } from 'merslim/headless';
 
 const OUT_DIR = join(dirname(fileURLToPath(import.meta.url)), 'out');
 
@@ -194,6 +169,37 @@ const SAMPLES: { name: string; source: string }[] = [
       Rel(customer, banking, "Uses", "HTTPS")
       Rel(banking, email, "Sends emails", "SMTP")`,
   },
+  {
+    name: 'sequence',
+    source: `sequenceDiagram
+      autonumber
+      actor U as User
+      participant A as API
+      U->>+A: POST /orders
+      alt in stock
+        A-->>U: 201 Created
+      else sold out
+        A-->>-U: 409 Conflict
+      end`,
+  },
+  {
+    name: 'state',
+    source: `stateDiagram-v2
+      [*] --> Draft
+      Draft --> check : submit
+      state check <<choice>>
+      check --> Published : approved
+      check --> Draft : rejected
+      Published --> [*]`,
+  },
+  {
+    name: 'mindmap',
+    source: `mindmap
+      root((Product))
+        Users
+          Admins
+        Billing`,
+  },
 ];
 
 async function main() {
@@ -201,11 +207,13 @@ async function main() {
 
   for (const { name, source } of SAMPLES) {
     const parsed = await parseToIR(source);
-    if (!parsed.ok || !parsed.ir) {
-      console.error(`✗ ${name}: parse failed (${parsed.ok ? 'no IR' : parsed.error})`);
+    if (!parsed.ok) {
+      console.error(`✗ ${name}: parse failed (${parsed.error})`);
+      process.exitCode = 1;
       continue;
     }
-    const svg = renderToSvg(parsed.ir);
+    for (const w of parsed.warnings) console.warn(`! ${name}:${w.line}: ${w.message}`);
+    const svg = svgFromIR(parsed.ir);
     const svgPath = join(OUT_DIR, `${name}.svg`);
     await writeFile(svgPath, svg, 'utf8');
 
@@ -219,37 +227,6 @@ async function main() {
     } else {
       console.log(`✓ ${name}  →  ${svgPath} (${svg.length.toLocaleString()} bytes) [no ASCII builder]`);
     }
-  }
-}
-
-type IR = NonNullable<Awaited<ReturnType<typeof parseToIR>> extends { ir: infer T } ? T : never>;
-
-function renderToSvg(ir: IR): string {
-  switch (ir.type) {
-    case 'flowchart':
-      return flowchartToSvg(ir as FlowchartIR);
-    case 'class':
-      return classToSvg(ir as ClassDiagramIR);
-    case 'er':
-      return erToSvg(ir as ERDiagramIR);
-    case 'pie':
-      return buildPieSvg(ir as PieChartIR);
-    case 'quadrant':
-      return buildQuadrantSvg(ir as QuadrantChartIR);
-    case 'journey':
-      return buildJourneySvg(ir as JourneyIR);
-    case 'gantt':
-      return buildGanttSvg(ir as GanttDiagramIR);
-    case 'timeline':
-      return buildTimelineSvg(ir as TimelineIR);
-    case 'gitgraph':
-      return buildGitGraphSvg(ir as GitGraphIR);
-    case 'architecture':
-      return buildArchitectureSvg(ir as ArchitectureIR);
-    case 'c4':
-      return buildC4Svg(ir as C4IR);
-    default:
-      throw new Error(`No headless builder for ${ir.type}. State and mindmap need explicit position maps.`);
   }
 }
 

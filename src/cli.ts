@@ -1,0 +1,109 @@
+#!/usr/bin/env node
+// Command line: mermaid source in, SVG or text out, warnings on stderr.
+
+import { readFileSync, writeFileSync } from 'node:fs';
+import { parseArgs } from 'node:util';
+import { version } from '../package.json';
+import { renderDiagram } from './utils/diagrams/convenience';
+
+const HELP = `merslim ${version}: draw mermaid diagrams without a browser
+
+Usage:
+  merslim render <file | -> [-o <out>] [options]
+  merslim check  <file | ->
+
+Commands:
+  render   Draw a diagram. Writes to -o, or to stdout.
+  check    Only report what merslim cannot read.
+
+Options:
+  -o, --output <file>   Output file. A .txt extension selects ascii.
+  -f, --format <name>   svg (default) or ascii
+      --dark            Dark colors
+      --strict          Fail, and write nothing, if there are warnings
+  -h, --help            Show this help
+  -v, --version         Show the version
+
+Exit codes:
+  0  drawn or checked; warnings, if any, are on stderr
+  1  could not read, parse or write
+  2  wrong usage
+  3  there are warnings (check, or render --strict)
+`;
+
+class UsageError extends Error {}
+
+function parse(argv: string[]) {
+  try {
+    return parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: {
+        output: { type: 'string', short: 'o' },
+        format: { type: 'string', short: 'f' },
+        dark: { type: 'boolean' },
+        strict: { type: 'boolean' },
+        help: { type: 'boolean', short: 'h' },
+        version: { type: 'boolean', short: 'v' },
+      },
+    });
+  } catch (err) {
+    throw new UsageError(err instanceof Error ? err.message : String(err));
+  }
+}
+
+async function main(argv: string[]): Promise<number> {
+  const { values, positionals } = parse(argv);
+  if (values.version) {
+    console.log(version);
+    return 0;
+  }
+  if (values.help || argv.length === 0) {
+    process.stdout.write(HELP);
+    return 0;
+  }
+
+  const [command, input, ...extra] = positionals;
+  if (command !== 'render' && command !== 'check') throw new UsageError(`Unknown command "${command ?? ''}"`);
+  if (!input) throw new UsageError('Missing input file (use - for stdin)');
+  if (extra.length) throw new UsageError(`Unexpected argument "${extra[0]}"`);
+  const format = values.format ?? (values.output?.toLowerCase().endsWith('.txt') ? 'ascii' : 'svg');
+  if (format !== 'svg' && format !== 'ascii') throw new UsageError(`Unknown format "${format}", expected svg or ascii`);
+
+  const source = readFileSync(input === '-' ? 0 : input, 'utf8');
+  const name = input === '-' ? 'stdin' : input;
+  const result = await renderDiagram(source, { format, dark: values.dark });
+  if (!result.ok) {
+    console.error(`${name}: error: ${result.error}`);
+    return 1;
+  }
+  for (const w of result.warnings) console.error(`${name}:${w.line}: warning: ${w.message}`);
+
+  const blocked = result.warnings.length > 0 && (command === 'check' || values.strict);
+  if (blocked) return 3;
+  if (command === 'check') {
+    console.log(`${name}: ok (${result.type})`);
+    return 0;
+  }
+  const output = result.output.endsWith('\n') ? result.output : `${result.output}\n`;
+  if (values.output) {
+    writeFileSync(values.output, output);
+    console.error(`Wrote ${values.output} (${result.type})`);
+  } else {
+    process.stdout.write(output);
+  }
+  return 0;
+}
+
+// Setting exitCode, unlike process.exit(), lets piped output drain first.
+main(process.argv.slice(2)).then(
+  (code) => {
+    process.exitCode = code;
+  },
+  (err: unknown) => {
+    const usage = err instanceof UsageError;
+    console.error(`merslim: ${err instanceof Error ? err.message : String(err)}`);
+    if (usage) console.error('Run "merslim --help" for usage.');
+    process.exitCode = usage ? 2 : 1;
+  },
+);

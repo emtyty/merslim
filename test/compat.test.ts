@@ -49,14 +49,8 @@ describe('Mermaid compatibility corpus', () => {
             const result = await parseToIR(entry.source);
             // Must not throw. Result can be either fail or partial success.
             expect(result).toBeDefined();
-            // No assertion on ok=true/false — that's the whole point of "gap".
-            // But if a gap suddenly produces a full, non-empty IR matching the
-            // expected type, flag it so we can flip the annotation.
-            if (result.ok && result.type === entry.type && nonEmptyIR(result.ir)) {
-              // Soft signal — don't fail, just log.
-              // eslint-disable-next-line no-console
-              console.warn(`[compat] known-gap "${entry.name}" now parses cleanly — consider promoting to "parses".`);
-            }
+            // A gap must never be silent: fail, or say what was left out.
+            if (result.ok) expect(result.warnings.length).toBeGreaterThan(0);
           });
           continue;
         }
@@ -70,6 +64,8 @@ describe('Mermaid compatibility corpus', () => {
           }
           expect(result.type).toBe(entry.type);
           if (entry.expect === 'parses') {
+            // `note` marks entries that parse with something left out.
+            if (!entry.note) expect(result.warnings).toEqual([]);
             expect(
               nonEmptyIR(result.ir),
               `IR is empty for "${entry.name}" — parser ran but extracted nothing. IR: ${JSON.stringify(result.ir).slice(0, 200)}`,

@@ -1,0 +1,218 @@
+---
+name: merslim
+description: Draw a diagram as an SVG file or as plain text from mermaid syntax, without a browser. Use when asked to draw, visualize or update a flowchart, architecture, sequence, class, ER, state, C4, gantt, timeline, mindmap, pie, quadrant, journey or git graph diagram, or to render or check a .mmd file.
+---
+
+# Drawing diagrams with merslim
+
+merslim turns mermaid source into a standalone SVG or into text. It tells you
+which lines it could not read, so you can fix them before anyone sees the result.
+
+## Workflow
+
+1. Write the source to a `.mmd` file and keep it next to the SVG, so the diagram can be edited later.
+2. Render it:
+
+   ```bash
+   npx merslim render diagram.mmd -o diagram.svg
+   ```
+
+3. Read stderr. `diagram.mmd:7: warning: ...` means line 7 was skipped or only partly drawn. Fix that line and render again until there are no warnings.
+4. Check the result. Look at the SVG if you can view images. Otherwise preview the structure as text:
+
+   ```bash
+   npx merslim render diagram.mmd -f ascii
+   ```
+
+5. Tell the user where the SVG is, and mention any warning you could not fix.
+
+| Command | Does |
+|---|---|
+| `merslim check file.mmd` | Reports problems, draws nothing |
+| `merslim render file.mmd -o out.svg` | Draws; warnings go to stderr |
+| `merslim render file.mmd -o out.txt` | Draws as text |
+| `--dark` | Dark colors |
+| `--strict` | Writes nothing if there are warnings |
+| `-` as the file | Reads stdin |
+
+Exit codes: 0 ok, 1 could not read, parse or write, 2 wrong usage, 3 warnings (`check` or `--strict`).
+
+## Making it readable
+
+- One idea per diagram. Above about 15 nodes, group with `subgraph` or split it.
+- Use `LR` for pipelines and `TB` for hierarchies and decisions.
+- Keep labels to a few words. Break long ones with `<br/>`.
+- Quote labels that contain brackets, quotes or `|`: `A["Call f(x)"]`.
+- Label the branches of every decision.
+- Let shape carry meaning (cylinder for storage, diamond for decisions) and use color for one distinction only.
+
+## Syntax by type
+
+### Flowchart
+
+```mermaid
+---
+title: Checkout
+---
+flowchart LR
+  user([Customer]) --> api[API]
+  subgraph backend [Backend]
+    api --> ok{Paid?}
+    ok -->|yes| db[(Orders)] & mail[[Mailer]]
+    ok -.->|no, retry| api
+  end
+  db ==> done((Done))
+  classDef warn fill:#fef3c7,stroke:#d97706
+  class ok warn
+```
+
+Shapes: `[rect]` `(rounded)` `([stadium])` `[[subroutine]]` `[(database)]` `((circle))` `(((double circle)))` `{decision}` `{{hexagon}}` `[/parallelogram/]` `[/trapezoid\]`.
+Links: `-->` `---` `-.->` `==>` `--o` `--x` `<-->`, and `~~~` for an invisible one. More dashes make a longer link.
+Color with `classDef` plus `class` or `:::name`, or with `style id fill:#hex`.
+
+### Sequence
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as User
+  participant A as API
+  U->>+A: POST /orders
+  alt in stock
+    A-->>U: 201 Created
+  else sold out
+    A-->>-U: 409 Conflict
+  end
+  Note over U,A: Retries are safe
+```
+
+Blocks: `loop`, `alt`/`else`, `opt`, `par`/`and`. Activate with `->>+` and `-->>-`.
+
+### Architecture
+
+```mermaid
+architecture-beta
+  group cloud(cloud)[Cloud]
+  service web(server)[Web] in cloud
+  service db(database)[Postgres] in cloud
+  web:R --> L:db
+```
+
+### C4
+
+```mermaid
+C4Context
+  title Banking
+  Person(customer, "Customer", "Has an account")
+  System(bank, "Internet Banking", "Shows balances")
+  System_Ext(mail, "Email", "Sends notifications")
+  Rel(customer, bank, "Uses", "HTTPS")
+  Rel(bank, mail, "Sends mail", "SMTP")
+```
+
+### Class
+
+```mermaid
+classDiagram
+  class Repo~T~ {
+    <<interface>>
+    +find(id: string) T
+  }
+  Repo <|.. UserRepo
+  UserRepo "1" --> "0..*" User : returns
+```
+
+### ER
+
+```mermaid
+erDiagram
+  CUSTOMER ||--o{ ORDER : places
+  ORDER {
+    int id PK
+    int customer_id FK
+  }
+```
+
+### State
+
+```mermaid
+stateDiagram-v2
+  [*] --> Draft
+  Draft --> check : submit
+  state check <<choice>>
+  check --> Published : approved
+  check --> Draft : rejected
+  Published --> [*]
+```
+
+### Gantt
+
+```mermaid
+gantt
+  title Launch
+  dateFormat YYYY-MM-DD
+  section Build
+    API :a1, 2026-01-05, 10d
+    UI  :after a1, 5d
+  section Ship
+    Release :milestone, 2026-01-26, 0d
+```
+
+### Mindmap
+
+Indentation sets the level. Exactly one root.
+
+```mermaid
+mindmap
+  root((Product))
+    Users
+      Admins
+    Billing
+```
+
+### Timeline, pie, quadrant, journey, git graph
+
+```mermaid
+timeline
+  title Releases
+  2024 : v1
+  2025 : v2 : Plugins
+```
+
+```mermaid
+pie title Traffic
+  "Search" : 62
+  "Direct" : 38
+```
+
+```mermaid
+quadrantChart
+  title Effort and value
+  x-axis Low effort --> High effort
+  y-axis Low value --> High value
+  Search: [0.3, 0.8]
+```
+
+```mermaid
+journey
+  title Sign-up
+  section Start
+    Open page: 5: User
+    Fill form: 2: User
+```
+
+```mermaid
+gitGraph
+  commit
+  branch feature
+  commit id: "wip"
+  checkout main
+  merge feature tag: "v1.0"
+```
+
+## Not drawn
+
+These give a warning, so leave them out: flowchart `click` and `linkStyle`,
+class `namespace` frames, parallel state regions (`--`). Mermaid themes and
+`%%{init}%%` settings have no effect; use `--dark`, `classDef` and `style`.
+Diagram types not shown above are not supported.

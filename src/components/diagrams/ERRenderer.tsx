@@ -1,46 +1,18 @@
 import { useEffect, useMemo, useRef } from 'react';
-import dagre from 'dagre';
 import type { RendererHandle, RendererProps } from '../../utils/diagrams/registry';
 import { getDiagramTheme } from './shared/theme';
-import { buildErSvg, svgStringToElement } from '../../utils/diagrams/svgBuilders';
+import { erToSvg } from '../../utils/diagrams/convenience';
+import { svgStringToElement } from '../../utils/diagrams/svgBuilders';
 
-// Sizing constants — kept in sync with buildErSvg's table layout.
-const TABLE_NODE_WIDTH = 240;
-const TABLE_HEADER_HEIGHT = 34;
-const TABLE_ROW_HEIGHT = 26;
+// The SVG shown on screen is the one that gets exported.
 
 type ERRendererProps = RendererProps<'er'>;
-
-// SVG-first ER renderer. Layout is computed with dagre; the rendered SVG
-// is the same one used for SVG/PNG download.
 
 export default function ERRenderer({ ir, dark = false, handleRef }: ERRendererProps) {
   const theme = getDiagramTheme(dark);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const svg = useMemo(() => {
-    const g = new dagre.graphlib.Graph();
-    g.setGraph({ rankdir: 'LR', nodesep: 60, ranksep: 100, marginx: 24, marginy: 24 });
-    g.setDefaultEdgeLabel(() => ({}));
-
-    const tableHeight = (cols: number) => TABLE_HEADER_HEIGHT + cols * TABLE_ROW_HEIGHT;
-
-    for (const table of ir.schema.tables) {
-      g.setNode(table.name, { width: TABLE_NODE_WIDTH, height: tableHeight(table.columns.length) });
-    }
-    for (const rel of ir.schema.relations) {
-      if (g.hasNode(rel.fromTable) && g.hasNode(rel.toTable)) g.setEdge(rel.fromTable, rel.toTable);
-    }
-    dagre.layout(g);
-
-    const positions = new Map<string, { x: number; y: number; width: number; height: number }>();
-    for (const table of ir.schema.tables) {
-      const { x, y } = g.node(table.name) as { x: number; y: number };
-      const h = tableHeight(table.columns.length);
-      positions.set(table.name, { x: x - TABLE_NODE_WIDTH / 2, y: y - h / 2, width: TABLE_NODE_WIDTH, height: h });
-    }
-    return buildErSvg(ir, positions, { dark });
-  }, [ir, dark]);
+  const svg = useMemo(() => erToSvg(ir, { dark }), [ir, dark]);
 
   useEffect(() => {
     if (!handleRef) return;

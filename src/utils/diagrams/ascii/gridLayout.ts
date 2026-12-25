@@ -51,11 +51,15 @@ export function layoutFlowchartAscii(
     ...ir,
     edges: ir.edges.map((e) => ({ ...e, label: undefined })),
   };
+  // In left-to-right charts labels sit in the rank gap, so it has to fit them.
+  const horizontal = ir.direction === 'LR' || ir.direction === 'RL';
+  const longestLabel = Math.max(0, ...ir.edges.map((e) => e.label?.length ?? 0));
+  const rankSeparation = horizontal ? Math.max(4, Math.min(longestLabel + 3, 32)) : 4;
   const { nodePositions, width, height } = layoutFlowchart(labellessIR, {
     defaultNodeSize: { width: 12, height: 3 },
     nodeSizes,
     nodeSeparation: 2,
-    rankSeparation: 4,
+    rankSeparation,
     margin: 1,
     subgraphFrames: false,
   });
