@@ -238,3 +238,30 @@ describe('hostile input', () => {
     expect(performance.now() - start).toBeLessThan(1500);
   });
 });
+
+describe.each(['constructor', 'toString', '__proto__', 'hasOwnProperty'])('a source that uses the word %s', (w) => {
+  it.each([
+    ['node', `flowchart LR\n${w} --> B`],
+    ['subgraph', `flowchart LR\nsubgraph ${w}\nA\nend\nB --> ${w}`],
+    ['node shape', `flowchart LR\nA@{ shape: ${w} } --> B`],
+    ['color', `flowchart LR\nA --> B\nstyle A fill:${w},stroke:${w},${w}:1`],
+    ['class name', `flowchart LR\nA:::${w} --> B`],
+    ['entity code', `flowchart LR\nA["#${w};"] --> B`],
+    ['class', `classDiagram\nclass ${w}\n${w} --> B`],
+    ['state', `stateDiagram-v2\n${w} --> B\nstate x <<${w}>>`],
+    ['table', `erDiagram\n${w} ||--o{ B : x`],
+    ['service', `architecture-beta\nservice ${w}(${w})[A]\nservice b(server)[B]\n${w}:R --> L:b`],
+    ['C4 call', `C4Context\nPerson(${w}, "A")\n${w}(b, "B")`],
+    ['task tag', `gantt\nA :${w}, 2026-01-01, 1d`],
+    ['branch', `gitGraph\ncommit\nbranch ${w}\ncommit type: ${w}`],
+    ['participant', `sequenceDiagram\n${w}->>B: x`],
+  ])('as a %s is drawn', async (_name, source) => {
+    for (const look of ['default', 'sketch', 'technical'] as const) {
+      for (const format of ['svg', 'ascii'] as const) {
+        const r = await renderDiagram(source, { look, format });
+        expect(r.ok, r.ok ? '' : r.error).toBe(true);
+        expect(r.ok && r.output).not.toMatch(/native code|\[object|NaN|undefined/);
+      }
+    }
+  });
+});

@@ -69,7 +69,8 @@ const NAMED: Record<string, string> = {
 };
 
 function parseColor(color: string): Rgba | null {
-  const text = NAMED[color.trim().toLowerCase()] ?? color.trim();
+  const name = color.trim().toLowerCase();
+  const text = Object.hasOwn(NAMED, name) ? NAMED[name] : color.trim();
   const hex = text.match(/^#([\da-f]{3,8})$/i)?.[1];
   if (hex && hex.length !== 5 && hex.length !== 7) {
     const full = hex.length <= 4 ? [...hex].map((c) => c + c).join('') : hex;

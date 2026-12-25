@@ -8,7 +8,7 @@
 
 import { parseLook, type DiagramLook } from './look';
 import { parseFlowchart } from './flowchartParser';
-import { decodeEntities, noWarn, quoteSource, stripQuotes, warnUnknown, type Warn } from './parserShared';
+import { decodeEntities, noWarn, quoteSource, stripQuotes, own, warnUnknown, type Warn } from './parserShared';
 import type {
   ArchSide,
   ArchitectureEdge,
@@ -1149,7 +1149,7 @@ export function parseGantt(source: string, warn: Warn = noWarn): GanttDiagramIR 
 
     for (const part of parts) {
       const lower = part.toLowerCase();
-      if (lower in STATUS_TOKENS) {
+      if (Object.hasOwn(STATUS_TOKENS, lower)) {
         status = STATUS_TOKENS[lower];
         continue;
       }
@@ -1595,7 +1595,7 @@ export function parseC4(source: string, warn: Warn = noWarn): C4IR {
       continue;
     }
 
-    const kind = C4_KIND_MAP[name];
+    const kind = own(C4_KIND_MAP, name);
     if (!kind) {
       if (/^Update/.test(name)) warn(i, `"${name}" is not supported and was ignored`);
       else warnUnknown(warn, i, line);

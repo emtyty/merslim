@@ -33,6 +33,12 @@ export function decodeEntities(text: string): string {
       const n = Number(code);
       return n >= 32 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : whole;
     }
-    return NAMED_ENTITIES[code] ?? whole;
+    return own(NAMED_ENTITIES, code) ?? whole;
   });
+}
+
+/** Table lookup by a word from the source. Plain indexing would also find
+ *  inherited properties such as `constructor`. */
+export function own<T>(table: Record<string, T>, key: string): T | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined;
 }

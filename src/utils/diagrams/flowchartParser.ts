@@ -6,7 +6,7 @@
 // Anything that cannot be read is reported through `warn`, never dropped
 // silently.
 
-import { decodeEntities, noWarn, quoteSource, stripQuotes, warnUnknown, type Warn } from './parserShared';
+import { decodeEntities, noWarn, quoteSource, stripQuotes, own, warnUnknown, type Warn } from './parserShared';
 import type {
   EdgeArrow,
   EdgeIR,
@@ -259,7 +259,7 @@ function parseNode(c: Cursor, warn: (message: string) => void): NodeDecl | null 
       if (m[1] === 'label') decl.label = cleanLabel(value);
       else if (m[1] === 'icon') decl.icon = value;
       else if (m[1] === 'shape') {
-        const known = NAMED_SHAPES[value];
+        const known = own(NAMED_SHAPES, value);
         decl.kind = known?.kind ?? 'process';
         decl.shape = known?.shape;
         if (!known) warn(`Shape "${value}" is not supported, drawn as a rectangle`);
@@ -447,7 +447,7 @@ function parseStyle(text: string): StyleIR {
   for (const part of text.split(/,(?![^(]*\))/)) {
     const colon = part.indexOf(':');
     if (colon === -1) continue;
-    const prop = STYLE_PROPS[part.slice(0, colon).trim().toLowerCase()];
+    const prop = own(STYLE_PROPS, part.slice(0, colon).trim().toLowerCase());
     const value = part.slice(colon + 1).replace(/!important/i, '').trim();
     if (prop && /^(?:#[\da-f]{3,8}|[a-z]+|(?:rgb|hsl)a?\([\d\s.,%/]+\)|[\d.\s]+(?:px)?)$/i.test(value)) style[prop] = value;
   }

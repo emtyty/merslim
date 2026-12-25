@@ -1,6 +1,6 @@
 # merslim
 
-A **slimmer mermaid** — SVG-first diagram renderer for mermaid-style syntax. 14 native diagram types, zero mermaid runtime dependency.
+A **slimmer mermaid** — SVG-first diagram renderer for mermaid-style syntax. 14 native diagram types, zero mermaid runtime dependency. Use it from React, Node, the [command line](#command-line) or [Claude Code](#use-it-from-claude-code).
 
 ![merslim playground — live editing, 14 diagram types, dark mode, and one-click SVG / PNG / ASCII export](https://raw.githubusercontent.com/emtyty/merslim/main/docs/demo.gif)
 
@@ -8,7 +8,7 @@ A **slimmer mermaid** — SVG-first diagram renderer for mermaid-style syntax. 1
 
 | | |
 |---|---|
-| Bundle | ~140 KB minified ESM (vs. mermaid's ~3 MB lazy-loaded / ~7 MB full) |
+| Bundle | ~150 KB minified ESM (vs. mermaid's ~3 MB lazy-loaded / ~7 MB full) |
 | Runtime deps | `dagre` only |
 | Peer deps | `react ^18 \|\| ^19`, `react-dom ^18 \|\| ^19` (optional; not needed for `merslim/headless` or the command line) |
 | Mermaid | **none** — parsers and renderers are native |
@@ -22,7 +22,8 @@ Mermaid is great, but it's heavy, opaque, and not easy to extend. `merslim` re-i
 - A small, typed intermediate representation (IR) you can build programmatically — no need to round-trip through text if you have structured data.
 - A pluggable renderer registry. Diagrams are React components; lazy-loaded by type so you only pay for what you use.
 - A serializer that walks the live DOM, inlines `getComputedStyle()` values onto a clone, and emits a self-contained SVG that opens identically in browsers, Inkscape, and Office.
-- No vendor lock-in to a single visual style — every renderer is ~150–400 lines of plain React/SVG, easy to fork.
+- Warnings with line numbers for anything the parser skips, so generated diagrams can be checked and corrected automatically.
+- Three [looks](#looks) (default, hand-drawn sketch, technical) for every diagram type. The builders are plain functions that return SVG strings, easy to fork.
 
 ## Supported diagram types
 
@@ -250,6 +251,18 @@ components — `<FlowchartRenderer ir={ir} dark={dark}/>`, `<PieRenderer/>`,
 
 Every diagram type can be drawn in three ways. All of them work with `dark`.
 
+**`default`**
+
+![The same flowchart in the default look: soft colors and curved edges](https://raw.githubusercontent.com/emtyty/merslim/main/docs/looks/default.svg)
+
+**`sketch`**
+
+![The same flowchart in the sketch look: hand-drawn lines and lettering](https://raw.githubusercontent.com/emtyty/merslim/main/docs/looks/sketch.svg)
+
+**`technical`**
+
+![The same flowchart in the technical look: grayscale with right-angled edges](https://raw.githubusercontent.com/emtyty/merslim/main/docs/looks/technical.svg)
+
 | `look` | Style | Good for |
 |---|---|---|
 | `default` | Soft colors, rounded corners, curved edges | Docs, READMEs, slides |
@@ -350,7 +363,7 @@ self-contained SVG string with `role="img"` and an `aria-label`.
 ## Examples
 
 - [`examples/playground/`](./examples/playground/) — Vite + React playground
-  with all 14 diagram types, a live source editor, dark-mode toggle, and
+  with all 14 diagram types, a live source editor, look picker, dark-mode toggle, and
   the export toolbar (SVG + PNG + ASCII). `npm install && npm run dev` (or
   `npm run build` for a static `dist/` that opens directly from `file://`).
 - [`examples/headless/`](./examples/headless/) — Node script that emits one

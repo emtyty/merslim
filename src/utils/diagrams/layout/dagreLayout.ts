@@ -203,6 +203,9 @@ function runDagre(
   const rankSep = options.rankSeparation ?? 80;
   const margin = options.margin ?? 24;
 
+  // Dagre keeps ids as keys of plain objects, where a node called
+  // `constructor` or `toString` would clash with the built-in property.
+  const key = (id: string) => `n:${id}`;
   const g = new dagre.graphlib.Graph({ multigraph: true, compound: true });
   g.setGraph({
     rankdir: DAGRE_RANK_DIR[ir.direction],
@@ -217,8 +220,8 @@ function runDagre(
   const subgraphs = flattenSubgraphs(ir.subgraphs);
   const parentOf = new Map(subgraphs.map((sg) => [sg.id, sg.parent]));
   for (const sg of subgraphs) {
-    g.setNode(sg.id, { label: sg.label, clusterLabelPos: 'top' });
-    if (sg.parent) g.setParent(sg.id, sg.parent);
+    g.setNode(key(sg.id), { label: sg.label, clusterLabelPos: 'top' });
+    if (sg.parent) g.setParent(key(sg.id), key(sg.parent));
   }
 
   // Nodes — also track one representative child per subgraph so that any
@@ -227,9 +230,9 @@ function runDagre(
   // (setting 'rank')" if an edge endpoint is the cluster node.
   const representativeChild = new Map<string, string>();
   for (const node of ir.nodes) {
-    g.setNode(node.id, { ...slots.get(node.id)!, label: node.label });
+    g.setNode(key(node.id), { ...slots.get(node.id)!, label: node.label });
     if (node.subgraph && parentOf.has(node.subgraph)) {
-      g.setParent(node.id, node.subgraph);
+      g.setParent(key(node.id), key(node.subgraph));
       // The node also represents every enclosing subgraph.
       for (let id: string | undefined = node.subgraph; id; id = parentOf.get(id)) {
         if (!representativeChild.has(id)) representativeChild.set(id, node.id);
@@ -248,11 +251,11 @@ function runDagre(
     const source = resolveEndpoint(edge.source);
     const target = resolveEndpoint(edge.target);
     if (!source || !target) continue;
-    if (!g.hasNode(source) || !g.hasNode(target)) continue;
+    if (!g.hasNode(key(source)) || !g.hasNode(key(target))) continue;
     // A node linked to its own subgraph may have been redirected to itself.
     if (source === target && edge.source !== edge.target) continue;
     if (!inPixels) {
-      g.setEdge(source, target, {});
+      g.setEdge(key(source), key(target), {});
       continue;
     }
     // Reserve the label's space; the name keeps parallel edges apart.
@@ -261,7 +264,7 @@ function runDagre(
       size.width += SELF_LOOP_SIZE;
       size.height += SELF_LOOP_SIZE;
     }
-    g.setEdge(source, target, { ...size, labelpos: 'c', minlen: edge.minLength ?? 1 }, `e${i}`);
+    g.setEdge(key(source), key(target), { ...size, labelpos: 'c', minlen: edge.minLength ?? 1 }, `e${i}`);
   }
 
   dagre.layout(g);
@@ -270,7 +273,7 @@ function runDagre(
   let maxX = 0;
   let maxY = 0;
   for (const node of ir.nodes) {
-    const { x, y } = g.node(node.id) as { x: number; y: number };
+    const { x, y } = g.node(key(node.id)) as { x: number; y: number };
     const size = sizes.get(node.id)!;
     // dagre returns the CENTER of the node — convert to top-left
     const topLeft = { x: x - size.width / 2, y: y - size.height / 2 };
@@ -284,7 +287,7 @@ function runDagre(
     const source = resolveEndpoint(edge.source);
     const target = resolveEndpoint(edge.target);
     if (!inPixels || !source || !target) return undefined;
-    const e = g.edge(source, target, `e${i}`) as { points?: Point[]; x?: number; y?: number } | undefined;
+    const e = g.edge(key(source), key(target), `e${i}`) as { points?: Point[]; x?: number; y?: number } | undefined;
     if (!e?.points) return undefined;
     for (const p of e.points) {
       maxX = Math.max(maxX, p.x);
