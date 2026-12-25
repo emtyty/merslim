@@ -168,7 +168,18 @@ interface NodeDecl {
 }
 
 const HEADER_RE = /^(?:flowchart|graph)\s+(TB|TD|BT|LR|RL)\b/i;
-const SUBGRAPH_OPEN_RE = /^subgraph\s+([\w-]+)(?:\s*\[(.+?)\])?/i;
+const SUBGRAPH_OPEN_RE = /^subgraph(?:\s+(.*?))?\s*;?$/i;
+// Anchored so that a node called `End` does not close the subgraph.
+const SUBGRAPH_CLOSE_RE = /^end\s*(?:;|%%.*)?$/i;
+
+/** Parse what follows `subgraph`: `id [Title]`, `id["Title"]`, `"Title"` or a
+ *  plain title. Without a separate id, the title doubles as the id. */
+function parseSubgraphHeader(text: string): { id: string; label: string } {
+  const withTitle = text.match(/^([^"[\]]+?)\s*\[(.+)\]$/);
+  if (withTitle) return { id: withTitle[1], label: stripQuotes(withTitle[2].trim()) };
+  const title = stripQuotes(text);
+  return { id: title, label: title };
+}
 // Gate for "this line looks like an edge". Includes the closing tail of
 // labeled-dotted edges (`A -. label .-> B`) — without it, the per-edge
 // regexes never get a chance to fire.
@@ -182,11 +193,21 @@ export function parseFlowchart(source: string): FlowchartIR {
   const nodes = new Map<string, NodeIR>();
   const edges: EdgeIR[] = [];
   const subgraphs: SubgraphIR[] = [];
-  const subgraphStack: string[] = [];
+  const subgraphStack: SubgraphIR[] = [];
+  const subgraphIds = new Set<string>();
+  // Nodes declared with their own label, as opposed to a bare id reference.
+  const labelled = new Set<string>();
 
   const ensureNode = (decl: NodeDecl): NodeIR => {
     const existing = nodes.get(decl.id);
+    const current = subgraphStack[subgraphStack.length - 1];
+    if (decl.label !== decl.id) labelled.add(decl.id);
     if (existing) {
+      // `A --> B` first and `subgraph X / A / end` later still puts A in X.
+      // The innermost subgraph wins; a node never moves between siblings.
+      if (current && (!existing.subgraph || subgraphStack.some((sg) => sg.id === existing.subgraph))) {
+        existing.subgraph = current.id;
+      }
       // Upgrade label / kind if better info shows up later
       if (decl.label && (decl.label !== decl.id || !existing.label)) existing.label = decl.label;
       if (decl.kind !== 'plain' && existing.kind === 'plain') existing.kind = decl.kind;
@@ -202,7 +223,7 @@ export function parseFlowchart(source: string): FlowchartIR {
       kind: decl.icon ? 'icon' : decl.kind,
     };
     if (decl.icon) node.icon = decl.icon;
-    if (subgraphStack.length > 0) node.subgraph = subgraphStack[subgraphStack.length - 1];
+    if (current) node.subgraph = current.id;
     nodes.set(decl.id, node);
     return node;
   };
@@ -224,13 +245,19 @@ export function parseFlowchart(source: string): FlowchartIR {
     // Subgraph open
     const subOpen = line.match(SUBGRAPH_OPEN_RE);
     if (subOpen) {
-      const id = subOpen[1];
-      const label = subOpen[2] ?? id;
-      subgraphs.push({ id, label });
-      subgraphStack.push(id);
+      const { id: baseId, label } = parseSubgraphHeader(subOpen[1] ?? '');
+      // Two layers may share a title; keep them as separate subgraphs.
+      let id = baseId || 'subgraph';
+      for (let n = 2; subgraphIds.has(id); n++) id = `${baseId || 'subgraph'}#${n}`;
+      subgraphIds.add(id);
+      const sg: SubgraphIR = { id, label };
+      const parent = subgraphStack[subgraphStack.length - 1];
+      if (parent) (parent.subgraphs ??= []).push(sg);
+      else subgraphs.push(sg);
+      subgraphStack.push(sg);
       continue;
     }
-    if (/^end\b/i.test(line)) {
+    if (SUBGRAPH_CLOSE_RE.test(line)) {
       subgraphStack.pop();
       continue;
     }
@@ -275,7 +302,21 @@ export function parseFlowchart(source: string): FlowchartIR {
   // SettlementLayer [...]`), the loop above will have created a node with
   // the cluster's id. Drop those duplicates — the edge still carries the
   // id, and the layout pass redirects it to a representative child.
-  for (const sg of subgraphs) nodes.delete(sg.id);
+  // A node with a label of its own is a real node that happens to share the
+  // name (`subgraph API` holding `API[Gateway]`): rename the subgraph instead.
+  const dropDuplicates = (list: SubgraphIR[]) => {
+    for (const sg of list) {
+      if (labelled.has(sg.id)) {
+        const id = `${sg.id}#group`;
+        for (const node of nodes.values()) if (node.subgraph === sg.id) node.subgraph = id;
+        sg.id = id;
+      } else {
+        nodes.delete(sg.id);
+      }
+      dropDuplicates(sg.subgraphs ?? []);
+    }
+  };
+  dropDuplicates(subgraphs);
 
   return {
     type: 'flowchart',

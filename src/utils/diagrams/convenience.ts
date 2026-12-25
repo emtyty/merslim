@@ -5,12 +5,11 @@
 // builders (`buildFlowchartSvg`, `buildClassSvg`, `buildErSvg`) directly.
 
 import dagre from 'dagre';
-import { layoutFlowchart, type NodeSize } from './layout/dagreLayout';
+import { layoutFlowchart } from './layout/dagreLayout';
 import {
   buildClassSvg,
   buildErSvg,
   buildFlowchartSvg,
-  splitOnBr,
 } from './svgBuilders';
 import type {
   ClassDiagramIR,
@@ -24,31 +23,14 @@ interface BuildOptions {
 }
 
 // Sizing constants — must stay in sync with the renderer components.
-const FLOW_DEFAULT_SIZE: NodeSize = { width: 180, height: 60 };
 const CLASS_NODE_WIDTH = 220;
 const ER_NODE_WIDTH = 240;
 const ER_HEADER_H = 34;
 const ER_ROW_H = 26;
 
-function flowchartNodeSize(label: string): NodeSize {
-  const segs = splitOnBr(label);
-  const maxLen = Math.max(...segs.map((s) => s.length));
-  return {
-    width: Math.max(160, Math.min(320, maxLen * 8 + 40)),
-    height: 48 + (segs.length - 1) * 18,
-  };
-}
-
 /** One-call flowchart → SVG. Internally runs dagre layout. */
 export function flowchartToSvg(ir: FlowchartIR, options: BuildOptions = {}): string {
-  const nodeSizes = new Map<string, NodeSize>();
-  for (const node of ir.nodes) {
-    nodeSizes.set(node.id, flowchartNodeSize(node.label || node.id));
-  }
-  const { nodePositions } = layoutFlowchart(ir, {
-    defaultNodeSize: FLOW_DEFAULT_SIZE,
-    nodeSizes,
-  });
+  const { nodePositions } = layoutFlowchart(ir);
   return buildFlowchartSvg(ir, nodePositions, options);
 }
 
