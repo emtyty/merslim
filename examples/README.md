@@ -5,7 +5,7 @@ End-to-end usage samples.
 ## `playground/` — Interactive browser app (Vite + React)
 
 A self-contained playground with all 14 diagram types preloaded, a live
-source editor, dark-mode toggle, and the export toolbar wired up.
+source editor, look picker, dark-mode toggle, and the export toolbar wired up.
 
 ```bash
 cd examples/playground

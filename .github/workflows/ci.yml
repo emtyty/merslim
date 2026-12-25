@@ -57,3 +57,7 @@ jobs:
           test -f examples/headless/out/flowchart.svg
           test -f examples/headless/out/pie.svg
           test -f examples/headless/out/c4-context.svg
+          test -f examples/headless/out/sequence.svg
+
+      - name: Run the command line tool
+        run: printf 'flowchart LR\nA --> B\n' | node dist/cli.js render - --strict

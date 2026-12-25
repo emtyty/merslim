@@ -1,97 +1,130 @@
-// Convenience builders — one-call IR → SVG for the graph-shaped diagrams
-// that otherwise require the caller to compute a position map first.
+// One-call rendering: IR → SVG and source → SVG / ASCII, layout included.
 //
-// Power users who need custom layout can still call the position-taking
-// builders (`buildFlowchartSvg`, `buildClassSvg`, `buildErSvg`) directly.
+// Callers with a custom layout can still use the position-taking builders
+// (`buildFlowchartSvg`, `buildClassSvg`, ...) directly.
 
-import dagre from 'dagre';
+import { asciiFromIR } from './asciiSource';
 import { layoutFlowchart } from './layout/dagreLayout';
+import { applyLook, type DiagramLook } from './look';
+import { parseToIR } from './parser';
+import { sequenceToSvg } from './sequenceSvg';
 import {
-  buildClassSvg,
-  buildErSvg,
+  buildArchitectureSvg,
+  buildC4Svg,
   buildFlowchartSvg,
+  buildGanttSvg,
+  buildGitGraphSvg,
+  buildJourneySvg,
+  buildPieSvg,
+  buildQuadrantSvg,
+  buildTimelineSvg,
+  classToSvg,
+  erToSvg,
+  escXml,
+  mindmapToSvg,
+  palette,
+  stateToSvg,
 } from './svgBuilders';
-import type {
-  ClassDiagramIR,
-  ERDiagramIR,
-  FlowchartIR,
-} from './types';
+import type { DiagramIR, DiagramType, FlowchartIR, ParseWarning } from './types';
 
-interface BuildOptions {
+export { classToSvg, erToSvg, mindmapToSvg, sequenceToSvg, stateToSvg };
+
+export interface SvgOptions {
   dark?: boolean;
+  /** Drawing mode. Default: what the source asks for, else `default`. */
+  look?: DiagramLook;
+  /** Outer canvas padding around the drawing. */
   padding?: number;
 }
 
-// Sizing constants — must stay in sync with the renderer components.
-const CLASS_NODE_WIDTH = 220;
-const ER_NODE_WIDTH = 240;
-const ER_HEADER_H = 34;
-const ER_ROW_H = 26;
-
 /** One-call flowchart → SVG. Internally runs dagre layout. */
-export function flowchartToSvg(ir: FlowchartIR, options: BuildOptions = {}): string {
-  const { nodePositions } = layoutFlowchart(ir);
-  return buildFlowchartSvg(ir, nodePositions, options);
+export function flowchartToSvg(ir: FlowchartIR, options: SvgOptions = {}): string {
+  const { nodePositions, edgeRoutes } = layoutFlowchart(ir, { rightAngles: options.look === 'technical' });
+  return buildFlowchartSvg(ir, nodePositions, { ...options, edgeRoutes });
 }
 
-/** One-call class diagram → SVG. */
-export function classToSvg(ir: ClassDiagramIR, options: BuildOptions = {}): string {
-  const g = new dagre.graphlib.Graph();
-  g.setGraph({ rankdir: 'TB', nodesep: 50, ranksep: 80, marginx: 24, marginy: 24 });
-  g.setDefaultEdgeLabel(() => ({}));
-  const sizeFor = (memberCount: number) => ({
-    width: CLASS_NODE_WIDTH,
-    height: Math.max(64, 40 + memberCount * 18),
-  });
-  for (const cls of ir.classes) g.setNode(cls.id, sizeFor(cls.members.length));
-  for (const rel of ir.relations) {
-    if (g.hasNode(rel.source) && g.hasNode(rel.target)) g.setEdge(rel.source, rel.target);
+/** Any IR → SVG string. Covers all 14 diagram types, no DOM needed. */
+export function svgFromIR(ir: DiagramIR, options: SvgOptions = {}): string {
+  switch (ir.type) {
+    case 'flowchart':
+      return flowchartToSvg(ir, options);
+    case 'sequence':
+      return sequenceToSvg(ir, options);
+    case 'class':
+      return classToSvg(ir, options);
+    case 'state':
+      return stateToSvg(ir, options);
+    case 'er':
+      return erToSvg(ir, options);
+    case 'mindmap':
+      return mindmapToSvg(ir, options);
+    case 'gantt':
+      return buildGanttSvg(ir, options);
+    case 'timeline':
+      return buildTimelineSvg(ir, options);
+    case 'pie':
+      return buildPieSvg(ir, options);
+    case 'quadrant':
+      return buildQuadrantSvg(ir, options);
+    case 'journey':
+      return buildJourneySvg(ir, options);
+    case 'architecture':
+      return buildArchitectureSvg(ir, options);
+    case 'c4':
+      return buildC4Svg(ir, options);
+    case 'gitgraph':
+      return buildGitGraphSvg(ir, options);
   }
-  dagre.layout(g);
-  const positions = new Map<string, { x: number; y: number; width: number; height: number }>();
-  for (const cls of ir.classes) {
-    const { x, y } = g.node(cls.id) as { x: number; y: number };
-    const size = sizeFor(cls.members.length);
-    positions.set(cls.id, {
-      x: x - size.width / 2,
-      y: y - size.height / 2,
-      width: size.width,
-      height: size.height,
-    });
-  }
-  return buildClassSvg(ir, positions, options);
 }
 
-/** One-call ER diagram → SVG. */
-export function erToSvg(ir: ERDiagramIR, options: BuildOptions = {}): string {
-  const g = new dagre.graphlib.Graph();
-  g.setGraph({ rankdir: 'LR', nodesep: 60, ranksep: 100, marginx: 24, marginy: 24 });
-  g.setDefaultEdgeLabel(() => ({}));
-  const tableHeight = (cols: number) => ER_HEADER_H + cols * ER_ROW_H;
+/** Add a heading above a finished SVG, for types whose IR has no title. */
+function withTitle(svg: string, title: string, dark: boolean, look?: DiagramLook): string {
+  const box = svg.match(/viewBox="(\S+) (\S+) (\S+) (\S+)" width="\S+" height="\S+"/);
+  if (!box) return svg;
+  const [x, y, w, h] = box.slice(1).map(Number);
+  const { common } = palette(dark);
+  const strip = 32;
+  const heading = applyLook(
+    `<rect x="${x}" y="${y - strip}" width="${w}" height="${strip + 1}" fill="${common.canvasBg}"/>` +
+    `<text x="${x + w / 2}" y="${y}" text-anchor="middle" font-size="16" font-weight="700" fill="${common.text}">${escXml(title)}</text>`,
+    look,
+  );
+  return svg
+    .replace(box[0], `viewBox="${x} ${y - strip} ${w} ${h + strip}" width="${w}" height="${h + strip}"`)
+    .replace(/<\/svg>\s*$/, () => `${heading}</svg>`);
+}
 
-  for (const table of ir.schema.tables) {
-    g.setNode(table.name, {
-      width: ER_NODE_WIDTH,
-      height: tableHeight(table.columns.length),
-    });
-  }
-  for (const rel of ir.schema.relations) {
-    if (g.hasNode(rel.fromTable) && g.hasNode(rel.toTable)) {
-      g.setEdge(rel.fromTable, rel.toTable);
+export type RenderResult =
+  | { ok: true; type: DiagramType; output: string; warnings: ParseWarning[] }
+  | { ok: false; error: string };
+
+/** Mermaid source → SVG or text, together with everything the parser had to
+ *  skip. Prefer this when the source is machine-written: an empty `warnings`
+ *  means the diagram shows all of it. */
+export async function renderDiagram(
+  source: string,
+  options: SvgOptions & { format?: 'svg' | 'ascii' } = {},
+): Promise<RenderResult> {
+  const parsed = await parseToIR(source);
+  if (!parsed.ok) return { ok: false, error: parsed.error };
+  const { type, ir, warnings, title, look } = parsed;
+  try {
+    let output: string;
+    if (options.format === 'ascii') {
+      const text = asciiFromIR(ir) ?? '';
+      output = title ? `${title}\n\n${text}` : text;
+    } else {
+      output = svgFromIR(ir, { ...options, look: options.look ?? look });
+      if (title) output = withTitle(output, title, options.dark ?? false, options.look ?? look);
     }
+    return { ok: true, type, output, warnings };
+  } catch (err) {
+    return { ok: false, error: `Could not draw the diagram: ${err instanceof Error ? err.message : String(err)}` };
   }
-  dagre.layout(g);
+}
 
-  const positions = new Map<string, { x: number; y: number; width: number; height: number }>();
-  for (const table of ir.schema.tables) {
-    const { x, y } = g.node(table.name) as { x: number; y: number };
-    const h = tableHeight(table.columns.length);
-    positions.set(table.name, {
-      x: x - ER_NODE_WIDTH / 2,
-      y: y - h / 2,
-      width: ER_NODE_WIDTH,
-      height: h,
-    });
-  }
-  return buildErSvg(ir, positions, options);
+/** Mermaid source → SVG string, or null when it cannot be rendered. */
+export async function sourceToSvg(source: string, options: SvgOptions = {}): Promise<string | null> {
+  const result = await renderDiagram(source, options);
+  return result.ok ? result.output : null;
 }

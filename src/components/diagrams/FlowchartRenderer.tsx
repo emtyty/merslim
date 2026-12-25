@@ -1,23 +1,18 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { layoutFlowchart } from '../../utils/diagrams/layout/dagreLayout';
-import type { RendererProps, RendererHandle } from '../../utils/diagrams/registry';
+import type { RendererHandle, RendererProps } from '../../utils/diagrams/registry';
 import { getDiagramTheme } from './shared/theme';
-import { buildFlowchartSvg, svgStringToElement } from '../../utils/diagrams/svgBuilders';
+import { flowchartToSvg } from '../../utils/diagrams/convenience';
+import { svgStringToElement } from '../../utils/diagrams/svgBuilders';
 
-// SVG-first rendering. The same builder produces both the on-screen view
-// and the SVG/PNG download — guaranteed WYSIWYG by construction. Drops
-// the ReactFlow runtime for flowcharts; dagre is still used for layout.
+// The SVG shown on screen is the one that gets exported.
 
 type FlowchartRendererProps = RendererProps<'flowchart'>;
 
-export default function FlowchartRenderer({ ir, dark = false, handleRef }: FlowchartRendererProps) {
+export default function FlowchartRenderer({ ir, dark = false, look, handleRef }: FlowchartRendererProps) {
   const theme = getDiagramTheme(dark);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const svg = useMemo(() => {
-    const layout = layoutFlowchart(ir);
-    return buildFlowchartSvg(ir, layout.nodePositions, { dark });
-  }, [ir, dark]);
+  const svg = useMemo(() => flowchartToSvg(ir, { dark, look }), [ir, dark, look]);
 
   useEffect(() => {
     if (!handleRef) return;

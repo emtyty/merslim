@@ -4,8 +4,9 @@
 // for every node. Renderer-agnostic — produces plain { x, y } coordinates.
 
 import dagre from 'dagre';
-import type { FlowchartIR, FlowDirection } from '../types';
+import type { FlowchartIR, FlowDirection, NodeIR } from '../types';
 import {
+  SLANT,
   SUBGRAPH_PADDING,
   computeSubgraphBoxes,
   flattenSubgraphs,
@@ -14,6 +15,7 @@ import {
   type BBox,
   type NodeSize,
 } from './flowchartGeometry';
+import { SELF_LOOP_SIZE, edgeLabelSize, routeEdges, type EdgeRoute, type Point, type RouteEnd } from './edgeRouting';
 
 export type { NodeSize };
 
@@ -23,6 +25,9 @@ export interface LayoutResult {
   /** Bounding box of the entire graph (post-padding). */
   width: number;
   height: number;
+  /** Path per edge, in the order of `ir.edges`. Pass it to the SVG builder.
+   *  Empty for edges that were not laid out and with `subgraphFrames: false`. */
+  edgeRoutes: (EdgeRoute | undefined)[];
 }
 
 export interface DagreLayoutOptions {
@@ -37,9 +42,11 @@ export interface DagreLayoutOptions {
   rankSeparation?: number;
   /** Outer margin. Default: 24. */
   margin?: number;
-  /** Leave room for subgraph frames and their titles. Default: true. Turn off
-   *  when node sizes are not in px, or when frames are not drawn. */
+  /** Leave room for subgraph frames, their titles and edge labels, and route
+   *  the edges. Default: true. Turn off when node sizes are not in px. */
   subgraphFrames?: boolean;
+  /** Run edges horizontally and vertically instead of in curves. */
+  rightAngles?: boolean;
 }
 
 const DAGRE_RANK_DIR: Record<FlowDirection, string> = {
@@ -59,20 +66,87 @@ export function layoutFlowchart(ir: FlowchartIR, options: DagreLayoutOptions = {
   }
 
   const first = runDagre(ir, sizes, sizes, options);
-  if (options.subgraphFrames === false || !ir.subgraphs?.length) return first;
+  if (options.subgraphFrames === false) return { ...first, edgeRoutes: [] };
 
   // Dagre sizes a cluster by its content only, so a title wider than that
   // would run into the neighbours. Reserve the missing width on one node of
   // each such subgraph and lay out again; the node itself is not drawn wider.
-  const slots = reserveTitleWidth(ir, sizes, first.nodePositions);
+  const slots = ir.subgraphs?.length ? reserveTitleWidth(ir, sizes, first.nodePositions) : null;
   const result = slots ? runDagre(ir, sizes, slots, options) : first;
 
   const margin = options.margin ?? 24;
-  for (const frame of computeSubgraphBoxes(ir, toBoxes(result.nodePositions, sizes)).values()) {
-    result.width = Math.max(result.width, frame.x + frame.width + margin);
-    result.height = Math.max(result.height, frame.y + frame.height + margin);
+  const boxes = toBoxes(result.nodePositions, sizes);
+  const frames = computeSubgraphBoxes(ir, boxes);
+  const edgeRoutes = routeFlowchartEdges(ir, boxes, frames, result.bends, options.rightAngles);
+  let { width, height } = result;
+  for (const frame of frames.values()) {
+    width = Math.max(width, frame.x + frame.width + margin);
+    height = Math.max(height, frame.y + frame.height + margin);
   }
-  return result;
+  return { nodePositions: result.nodePositions, width, height, edgeRoutes };
+}
+
+/** How edges meet a node of this kind. */
+export function routeEndFor(node: NodeIR, box: BBox): RouteEnd {
+  if (node.kind === 'decision') return { box, outline: 'diamond' };
+  if (node.kind === 'user' || node.kind === 'start' || node.kind === 'end') return { box, outline: 'ellipse' };
+  switch (node.shape) {
+    case 'parallelogram':
+    case 'parallelogram-alt':
+    case 'trapezoid':
+    case 'trapezoid-alt':
+      return { box, inset: { left: SLANT / 2, right: SLANT / 2 } };
+    case 'flag':
+      return { box, inset: { left: SLANT, right: 0 } };
+    default:
+      return { box };
+  }
+}
+
+/** Route every edge whose two ends have a box. Without `bends` (positions
+ *  chosen by the caller) edges run directly between the nodes. */
+export function routeFlowchartEdges(
+  ir: FlowchartIR,
+  boxes: Map<string, BBox>,
+  frames: Map<string, BBox>,
+  bends?: (EdgeBends | undefined)[],
+  rightAngles = false,
+): (EdgeRoute | undefined)[] {
+  const ends = new Map<string, RouteEnd>();
+  for (const [id, box] of frames) ends.set(id, { box, floating: true });
+  for (const node of ir.nodes) {
+    const box = boxes.get(node.id);
+    if (box) ends.set(node.id, routeEndFor(node, box));
+  }
+  const pairKey = (e: { source: string; target: string }) => JSON.stringify([e.source, e.target].sort());
+  const pairs = new Map<string, number>();
+  for (const e of ir.edges) pairs.set(pairKey(e), (pairs.get(pairKey(e)) ?? 0) + 1);
+  const ranksHorizontal = ir.direction === 'LR' || ir.direction === 'RL';
+  return routeEdges(
+    ir.edges.map((edge, i) => {
+      const source = ends.get(edge.source);
+      const target = ends.get(edge.target);
+      if (!source || !target) return undefined;
+      const bend = bends?.[i];
+      let horizontal = ranksHorizontal;
+      if (!bend && source !== target) {
+        const gapX = Math.max(target.box.x - source.box.x - source.box.width, source.box.x - target.box.x - target.box.width);
+        const gapY = Math.max(target.box.y - source.box.y - source.box.height, source.box.y - target.box.y - target.box.height);
+        horizontal = gapX > gapY;
+      }
+      return {
+        source,
+        target,
+        // Between adjacent ranks the one bend only matters for a label or to
+        // keep parallel edges apart; without it the curve is smoother.
+        via: bend?.points.length === 1 && !edge.label && pairs.get(pairKey(edge)) === 1 ? [] : (bend?.points ?? []),
+        label: bend?.label,
+        labelSize: edgeLabelSize(edge.label),
+        horizontal,
+      };
+    }),
+    rightAngles ? [...boxes.values()] : undefined,
+  );
 }
 
 function toBoxes(
@@ -111,6 +185,12 @@ function reserveTitleWidth(
   return changed ? slots : null;
 }
 
+interface EdgeBends {
+  points: Point[];
+  /** Only for labelled edges. */
+  label?: Point;
+}
+
 /** One dagre pass. `slots` is the space reserved per node; `sizes` is what will
  *  be drawn, centered in its slot. */
 function runDagre(
@@ -118,11 +198,14 @@ function runDagre(
   sizes: Map<string, NodeSize>,
   slots: Map<string, NodeSize>,
   options: DagreLayoutOptions,
-): LayoutResult {
+): Omit<LayoutResult, 'edgeRoutes'> & { bends: (EdgeBends | undefined)[] } {
   const nodeSep = options.nodeSeparation ?? 60;
   const rankSep = options.rankSeparation ?? 80;
   const margin = options.margin ?? 24;
 
+  // Dagre keeps ids as keys of plain objects, where a node called
+  // `constructor` or `toString` would clash with the built-in property.
+  const key = (id: string) => `n:${id}`;
   const g = new dagre.graphlib.Graph({ multigraph: true, compound: true });
   g.setGraph({
     rankdir: DAGRE_RANK_DIR[ir.direction],
@@ -137,8 +220,8 @@ function runDagre(
   const subgraphs = flattenSubgraphs(ir.subgraphs);
   const parentOf = new Map(subgraphs.map((sg) => [sg.id, sg.parent]));
   for (const sg of subgraphs) {
-    g.setNode(sg.id, { label: sg.label, clusterLabelPos: 'top' });
-    if (sg.parent) g.setParent(sg.id, sg.parent);
+    g.setNode(key(sg.id), { label: sg.label, clusterLabelPos: 'top' });
+    if (sg.parent) g.setParent(key(sg.id), key(sg.parent));
   }
 
   // Nodes — also track one representative child per subgraph so that any
@@ -147,9 +230,9 @@ function runDagre(
   // (setting 'rank')" if an edge endpoint is the cluster node.
   const representativeChild = new Map<string, string>();
   for (const node of ir.nodes) {
-    g.setNode(node.id, { ...slots.get(node.id)!, label: node.label });
+    g.setNode(key(node.id), { ...slots.get(node.id)!, label: node.label });
     if (node.subgraph && parentOf.has(node.subgraph)) {
-      g.setParent(node.id, node.subgraph);
+      g.setParent(key(node.id), key(node.subgraph));
       // The node also represents every enclosing subgraph.
       for (let id: string | undefined = node.subgraph; id; id = parentOf.get(id)) {
         if (!representativeChild.has(id)) representativeChild.set(id, node.id);
@@ -163,14 +246,25 @@ function runDagre(
     if (!parentOf.has(id)) return id;
     return representativeChild.get(id) ?? null;
   };
-  for (const edge of ir.edges) {
+  const inPixels = options.subgraphFrames !== false;
+  for (const [i, edge] of ir.edges.entries()) {
     const source = resolveEndpoint(edge.source);
     const target = resolveEndpoint(edge.target);
     if (!source || !target) continue;
-    if (!g.hasNode(source) || !g.hasNode(target)) continue;
+    if (!g.hasNode(key(source)) || !g.hasNode(key(target))) continue;
     // A node linked to its own subgraph may have been redirected to itself.
     if (source === target && edge.source !== edge.target) continue;
-    g.setEdge(source, target, edge.label ? { label: edge.label } : {});
+    if (!inPixels) {
+      g.setEdge(key(source), key(target), {});
+      continue;
+    }
+    // Reserve the label's space; the name keeps parallel edges apart.
+    const size = edgeLabelSize(edge.label);
+    if (source === target) {
+      size.width += SELF_LOOP_SIZE;
+      size.height += SELF_LOOP_SIZE;
+    }
+    g.setEdge(key(source), key(target), { ...size, labelpos: 'c', minlen: edge.minLength ?? 1 }, `e${i}`);
   }
 
   dagre.layout(g);
@@ -179,7 +273,7 @@ function runDagre(
   let maxX = 0;
   let maxY = 0;
   for (const node of ir.nodes) {
-    const { x, y } = g.node(node.id) as { x: number; y: number };
+    const { x, y } = g.node(key(node.id)) as { x: number; y: number };
     const size = sizes.get(node.id)!;
     // dagre returns the CENTER of the node — convert to top-left
     const topLeft = { x: x - size.width / 2, y: y - size.height / 2 };
@@ -188,8 +282,23 @@ function runDagre(
     maxY = Math.max(maxY, topLeft.y + size.height);
   }
 
+  // First and last point are dagre's own guess at the node outline.
+  const bends = ir.edges.map((edge, i): EdgeBends | undefined => {
+    const source = resolveEndpoint(edge.source);
+    const target = resolveEndpoint(edge.target);
+    if (!inPixels || !source || !target) return undefined;
+    const e = g.edge(key(source), key(target), `e${i}`) as { points?: Point[]; x?: number; y?: number } | undefined;
+    if (!e?.points) return undefined;
+    for (const p of e.points) {
+      maxX = Math.max(maxX, p.x);
+      maxY = Math.max(maxY, p.y);
+    }
+    return { points: e.points.slice(1, -1), label: e.x !== undefined && e.y !== undefined ? { x: e.x, y: e.y } : undefined };
+  });
+
   return {
     nodePositions,
+    bends,
     width: maxX + margin,
     height: maxY + margin,
   };

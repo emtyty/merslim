@@ -96,9 +96,11 @@ describe('parseFlowchart', () => {
 
   it('infers nodes from edges', () => {
     const ir = parseFlowchart('flowchart LR\n  A --> B --> C');
-    // Note: A --> B --> C is not chained in the popular subset; only 1 edge parsed
-    expect(ir.nodes.length).toBeGreaterThanOrEqual(2);
-    expect(ir.edges[0]).toMatchObject({ source: 'A', kind: 'solid' });
+    expect(ir.nodes.map((n) => n.id)).toEqual(['A', 'B', 'C']);
+    expect(ir.edges).toEqual([
+      { source: 'A', target: 'B', kind: 'solid' },
+      { source: 'B', target: 'C', kind: 'solid' },
+    ]);
   });
 
   it('parses all shape syntaxes', () => {

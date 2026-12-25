@@ -1,6 +1,6 @@
 # merslim
 
-A **slimmer mermaid** — SVG-first diagram renderer for mermaid-style syntax. 14 native diagram types, zero mermaid runtime dependency.
+A **slimmer mermaid** — SVG-first diagram renderer for mermaid-style syntax. 14 native diagram types, zero mermaid runtime dependency. Use it from React, Node, the [command line](#command-line) or [Claude Code](#use-it-from-claude-code).
 
 ![merslim playground — live editing, 14 diagram types, dark mode, and one-click SVG / PNG / ASCII export](https://raw.githubusercontent.com/emtyty/merslim/main/docs/demo.gif)
 
@@ -8,9 +8,9 @@ A **slimmer mermaid** — SVG-first diagram renderer for mermaid-style syntax. 1
 
 | | |
 |---|---|
-| Bundle | ~160 KB minified ESM (vs. mermaid's ~3 MB lazy-loaded / ~7 MB full) |
+| Bundle | ~150 KB minified ESM (vs. mermaid's ~3 MB lazy-loaded / ~7 MB full) |
 | Runtime deps | `dagre` only |
-| Peer deps | `react ^18 \|\| ^19`, `react-dom ^18 \|\| ^19` |
+| Peer deps | `react ^18 \|\| ^19`, `react-dom ^18 \|\| ^19` (optional; not needed for `merslim/headless` or the command line) |
 | Mermaid | **none** — parsers and renderers are native |
 | Outputs | Standalone SVG, PNG (via canvas), and plain-text ASCII (Unicode box-drawing) |
 | License | MIT |
@@ -22,7 +22,8 @@ Mermaid is great, but it's heavy, opaque, and not easy to extend. `merslim` re-i
 - A small, typed intermediate representation (IR) you can build programmatically — no need to round-trip through text if you have structured data.
 - A pluggable renderer registry. Diagrams are React components; lazy-loaded by type so you only pay for what you use.
 - A serializer that walks the live DOM, inlines `getComputedStyle()` values onto a clone, and emits a self-contained SVG that opens identically in browsers, Inkscape, and Office.
-- No vendor lock-in to a single visual style — every renderer is ~150–400 lines of plain React/SVG, easy to fork.
+- Warnings with line numbers for anything the parser skips, so generated diagrams can be checked and corrected automatically.
+- Three [looks](#looks) (default, hand-drawn sketch, technical) for every diagram type. The builders are plain functions that return SVG strings, easy to fork.
 
 ## Supported diagram types
 
@@ -81,30 +82,49 @@ The toolbar gives you four buttons — copy SVG, copy PNG, download SVG, downloa
 
 ## Headless / SSR
 
-If you only need an SVG string (e.g. to generate diagrams at build time for an MDX blog), skip the React component entirely:
+If you only need an SVG string (e.g. to generate diagrams at build time for an MDX blog), import from `merslim/headless`. It needs neither React nor a DOM:
 
 ```ts
-import { parseToIR, flowchartToSvg, type FlowchartIR } from 'merslim';
+import { renderDiagram } from 'merslim/headless';
 
-const result = await parseToIR(`
-flowchart LR
-  A --> B
-`);
-
-if (result.ok && result.type === 'flowchart') {
-  const svg = flowchartToSvg(result.ir as FlowchartIR, { dark: false });
-  // write to disk, embed, ship to a CDN...
+const result = await renderDiagram(source, { dark: false });
+if (result.ok) {
+  for (const w of result.warnings) console.warn(`line ${w.line}: ${w.message}`);
+  // result.output is a standalone SVG: write to disk, embed, ship to a CDN...
 }
 ```
 
-> **Two builder flavors.** For each graph-shaped diagram there's a one-call
-> convenience builder (`flowchartToSvg`, `classToSvg`, `erToSvg`) that runs
-> layout internally, and a position-taking power-user builder
-> (`buildFlowchartSvg(ir, positions, opts)`) for callers who want custom
-> layout. Chart-shaped diagrams (pie, quadrant, journey, gantt, timeline,
-> c4, architecture, gitgraph) are one-call already.
+`warnings` lists every line that was skipped or only partly drawn. Pass
+`{ format: 'ascii' }` for text. `sourceToSvg(source)` returns just the string,
+or `null` if parsing fails, and `svgFromIR(ir)` starts from an IR.
+
+> **Two builder flavors.** Graph-shaped diagrams have a one-call builder
+> (`flowchartToSvg`, `classToSvg`, `erToSvg`, `stateToSvg`, `mindmapToSvg`)
+> that runs layout internally, and a power-user builder
+> (`buildFlowchartSvg(ir, positions, opts)`) that takes your own positions.
 > See [`examples/headless/generate.ts`](./examples/headless/generate.ts) for
 > the full pattern.
+
+## Command line
+
+```bash
+npx merslim render diagram.mmd -o diagram.svg   # or -o diagram.txt for text
+npx merslim check diagram.mmd                   # report problems, draw nothing
+cat diagram.mmd | npx merslim render - --dark > diagram.svg
+```
+
+Problems go to stderr as `diagram.mmd:7: warning: ...`. `--strict` writes
+nothing if there are any. Run `merslim --help` for all options and exit codes.
+
+## Use it from Claude Code
+
+The package ships a [skill](./skills/merslim/SKILL.md) that teaches Claude to
+draw with the command above, read the warnings and correct its own source.
+Copy it into your project (or into `~/.claude/skills/` for all projects):
+
+```bash
+mkdir -p .claude/skills && cp -r node_modules/merslim/skills/merslim .claude/skills/
+```
 
 ## ASCII output
 
@@ -227,6 +247,44 @@ the 14 renderers are also exported directly and can be mounted as standalone
 components — `<FlowchartRenderer ir={ir} dark={dark}/>`, `<PieRenderer/>`,
 `<SequenceRenderer/>`, etc.
 
+## Looks
+
+Every diagram type can be drawn in three ways. All of them work with `dark`.
+
+**`default`**
+
+![The same flowchart in the default look: soft colors and curved edges](https://raw.githubusercontent.com/emtyty/merslim/main/docs/looks/default.svg)
+
+**`sketch`**
+
+![The same flowchart in the sketch look: hand-drawn lines and lettering](https://raw.githubusercontent.com/emtyty/merslim/main/docs/looks/sketch.svg)
+
+**`technical`**
+
+![The same flowchart in the technical look: grayscale with right-angled edges](https://raw.githubusercontent.com/emtyty/merslim/main/docs/looks/technical.svg)
+
+| `look` | Style | Good for |
+|---|---|---|
+| `default` | Soft colors, rounded corners, curved edges | Docs, READMEs, slides |
+| `sketch` | Hand-drawn lines and lettering | Drafts, brainstorming |
+| `technical` | Grayscale, square corners, right-angled edges | Specs, papers, black-and-white print |
+
+```tsx
+<DiagramRenderer source={source} look="sketch" />
+```
+
+```ts
+await renderDiagram(source, { look: 'technical' });
+```
+
+On the command line it is `--look sketch`. The source can also choose, with
+`config: look:` in its frontmatter or `%%{init: {"look": "sketch"}}%%`; an
+explicit option wins. Mermaid's `handDrawn` and `classic` are accepted as
+`sketch` and `default`.
+
+`sketch` uses a handwriting font if the viewer has one (Comic Neue, Chalkboard
+or Comic Sans) and a plain one otherwise. No font is embedded.
+
 ## Dark mode
 
 Pass a `dark` prop to `<DiagramRenderer/>`, or use the helper to track a `.dark` class on `<html>`:
@@ -244,15 +302,15 @@ useEffect(() => watchDarkMode(setDark), []);
 
 | Export | Purpose |
 |---|---|
-| `<DiagramRenderer source dark handleRef onError/>` | Parses a source string, dispatches to the matching renderer, exposes a `RendererHandle` ref. |
+| `<DiagramRenderer source dark look handleRef onError/>` | Parses a source string, dispatches to the matching renderer, exposes a `RendererHandle` ref. |
 | `<DiagramExportToolbar source asciiSource filenameBase pngScale .../>` | Copy/download toolbar — 4 buttons by default (SVG/PNG copy + download), plus 2 more (ASCII copy + `.txt` download) when `asciiSource` is supplied. |
-| `<FlowchartRenderer/>` `<SequenceRenderer/>` `<ERRenderer/>` `<ClassRenderer/>` `<StateRenderer/>` `<GanttRenderer/>` `<TimelineRenderer/>` `<PieRenderer/>` `<QuadrantRenderer/>` `<JourneyRenderer/>` `<MindmapRenderer/>` `<ArchitectureRenderer/>` `<C4Renderer/>` `<GitGraphRenderer/>` | Direct-mount renderer per diagram type. Same `RendererProps<T>` signature: `{ ir, dark, handleRef }`. Use these when you already have an IR. |
+| `<FlowchartRenderer/>` `<SequenceRenderer/>` `<ERRenderer/>` `<ClassRenderer/>` `<StateRenderer/>` `<GanttRenderer/>` `<TimelineRenderer/>` `<PieRenderer/>` `<QuadrantRenderer/>` `<JourneyRenderer/>` `<MindmapRenderer/>` `<ArchitectureRenderer/>` `<C4Renderer/>` `<GitGraphRenderer/>` | Direct-mount renderer per diagram type. Same `RendererProps<T>` signature: `{ ir, dark, look, handleRef }`. Use these when you already have an IR. |
 
 ### Parser / IR
 
 | Export | Type | Purpose |
 |---|---|---|
-| `parseToIR(source)` | `(string) => Promise<ParseResult>` | Mermaid syntax → typed IR. On success, narrows to `{ ok: true, type: DiagramType, ir: DiagramIR }`. |
+| `parseToIR(source)` | `(string) => Promise<ParseResult>` | Mermaid syntax → typed IR. On success, narrows to `{ ok: true, type: DiagramType, ir: DiagramIR, warnings: ParseWarning[], title?: string, look?: DiagramLook }`. |
 | `detectDiagramType(source)` | `(string) => Promise<RecognizedDiagramType \| null>` | Lightweight first-line check. Returns `null` for empty input, `'unsupported'` for unrecognized headers. |
 
 ### Builders (headless)
@@ -262,14 +320,18 @@ useEffect(() => watchDarkMode(setDark), []);
 | `flowchartToSvg(ir, opts)` | `buildFlowchartSvg(ir, positions, opts)` |
 | `classToSvg(ir, opts)` | `buildClassSvg(ir, positions, opts)` |
 | `erToSvg(ir, opts)` | `buildErSvg(ir, positions, opts)` |
-| — | `buildStateSvg(ir, { topLevel, children }, opts)` |
-| — | `buildMindmapSvg(ir, positions, opts)` |
+| `stateToSvg(ir, opts)` | `buildStateSvg(ir, { topLevel, children }, opts)` |
+| `mindmapToSvg(ir, opts)` | `buildMindmapSvg(ir, positions, opts)` |
+| `sequenceToSvg(ir, opts)` | — |
+
+For any type: `renderDiagram(source, opts)`, `sourceToSvg(source, opts)` and
+`svgFromIR(ir, opts)`.
 
 Plus the chart-shaped diagrams which never need positions:
 `buildPieSvg`, `buildQuadrantSvg`, `buildJourneySvg`, `buildGanttSvg`,
 `buildTimelineSvg`, `buildArchitectureSvg`, `buildC4Svg`, `buildGitGraphSvg`.
 
-All builders take a final `{ dark, padding }` options object and return a
+All builders take a final `{ dark, look, padding }` options object and return a
 self-contained SVG string with `role="img"` and an `aria-label`.
 
 ### ASCII builders (headless)
@@ -301,7 +363,7 @@ self-contained SVG string with `role="img"` and an `aria-label`.
 ## Examples
 
 - [`examples/playground/`](./examples/playground/) — Vite + React playground
-  with all 14 diagram types, a live source editor, dark-mode toggle, and
+  with all 14 diagram types, a live source editor, look picker, dark-mode toggle, and
   the export toolbar (SVG + PNG + ASCII). `npm install && npm run dev` (or
   `npm run build` for a static `dist/` that opens directly from `file://`).
 - [`examples/headless/`](./examples/headless/) — Node script that emits one
@@ -329,20 +391,15 @@ npm run build        # tsup → dist/ (ESM + CJS + .d.ts)
 
 merslim parses a curated subset of mermaid syntax. The full contract is enforced by [`test/compatCorpus.ts`](./test/compatCorpus.ts) — every entry there is a parse-time test that runs in CI.
 
-**Known gaps** (parse but produce a partial IR, or fail outright):
+Lines that merslim cannot read are reported in `warnings`, with their line number.
+
+**Known gaps:**
 
 | Diagram | Gap |
 |---|---|
-| flowchart | Multi-target shorthand `A & B --> C & D` |
-| flowchart | Trapezoid shape `[/Foo\]` (falls back to rect) |
-| sequence | `loop`/`alt`/`opt`/`par` blocks parse but render flat (no visual nesting) |
-| sequence | `autonumber` keyword accepted but not honored |
-| sequence | Bidirectional `<<->>` arrow |
-| class | Generics `class Container~T~` |
-| class | Cardinality labels `"1" --> "*"` |
-| class | `namespace { ... }` blocks |
-| state | Parallel/concurrent regions (`--` separator) |
-| state | `<<choice>>`/`<<fork>>`/`<<join>>` pseudo-states |
+| flowchart | `click` and `linkStyle` are not drawn |
+| class | `namespace { ... }`: the classes are drawn, the frame is not |
+| state | Parallel regions (`--`) are drawn together, without a divider |
 | gantt | `excludes`/`todayMarker`/`tickInterval` accepted but not modeled |
 
 If you hit a case not listed here, [add it to the corpus as a `known-gap` entry](./test/compatCorpus.ts) — that converts an issue into an executable spec.

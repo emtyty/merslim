@@ -2,7 +2,7 @@
 // renderer: label wrapping, node sizes and subgraph frames. Layout and drawing
 // must agree on these numbers, so this is the only place they are defined.
 
-import type { FlowchartIR, NodeIR, SubgraphIR } from '../types';
+import type { FlowchartIR, NodeIR, StyleIR, SubgraphIR } from '../types';
 
 export interface NodeSize {
   width: number;
@@ -72,6 +72,8 @@ export function estimateTextWidth(text: string, fontSize: number): number {
 /** Characters per line inside each node shape. */
 export const FLOW_WRAP = { rect: 24, decision: 18, circle: 12 } as const;
 
+/** Width of the slanted or notched part of hexagons, trapezoids and flags. */
+export const SLANT = 14;
 const RECT_PADDING_X = 16;
 const RECT_MIN_WIDTH = 96;
 
@@ -82,7 +84,11 @@ function widestLine(lines: string[], fontSize: number): number {
 /** Size of a flowchart node, fitted to its label as it will be wrapped. */
 export function flowchartNodeSize(node: NodeIR): NodeSize {
   if (node.kind === 'user' || node.kind === 'start' || node.kind === 'end') {
-    return { width: 84, height: 84 };
+    // A w×h text block fits a circle of its diagonal.
+    const lines = wrapText(node.label, FLOW_WRAP.circle);
+    const diagonal = Math.hypot(widestLine(lines, 12), lines.length * 14);
+    const size = Math.max(84, Math.ceil(diagonal) + (node.shape === 'double-circle' ? 24 : 14));
+    return { width: size, height: size };
   }
   if (node.kind === 'icon') return { width: 100, height: 96 };
 
@@ -101,6 +107,7 @@ export function flowchartNodeSize(node: NodeIR): NodeSize {
     Math.ceil(widestLine(lines, 13)) + RECT_PADDING_X * 2,
   );
   const height = 48 + (lines.length - 1) * 18;
+  if (node.shape) return { width: width + SLANT * 2, height };
   // The subroutine shape has a second, inset border.
   return node.kind === 'queue' ? { width: width + 8, height: height + 8 } : { width, height };
 }
@@ -116,6 +123,7 @@ export interface FlatSubgraph {
   id: string;
   label: string;
   parent?: string;
+  style?: StyleIR;
 }
 
 /** Flatten nested subgraphs, parents before their children. A repeated id is
@@ -129,7 +137,7 @@ export function flattenSubgraphs(
     if (seen.has(sg.id)) return [];
     seen.add(sg.id);
     return [
-      { id: sg.id, label: sg.label, parent },
+      { id: sg.id, label: sg.label, parent, style: sg.style },
       ...flattenSubgraphs(sg.subgraphs, sg.id, seen),
     ];
   });

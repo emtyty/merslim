@@ -7,8 +7,9 @@
 //      <DiagramRenderer source={mermaidSource} dark={isDark} />
 //
 // 2. Programmatic IR → SVG (headless / SSR / build-time):
-//      const ir = await parseToIR(source);
-//      const svgString = buildFlowchartSvg(ir.ir as FlowchartIR);
+//      const result = await renderDiagram(source);
+//      if (result.ok) result.output, result.warnings
+//    Import from `merslim/headless` to leave React out entirely.
 //
 // 3. Renderer registry — extend with custom diagram types:
 //      register({ type: 'myCustom', loader: () => import('./MyRenderer') });
@@ -56,64 +57,8 @@ export type {
   IRForType,
 } from './utils/diagrams/registry';
 
-// ── Parser ───────────────────────────────────────────────────────────────
-export { parseToIR, detectDiagramType } from './utils/diagrams/parser';
-
-// ── SVG builders (use directly for headless / SSR) ───────────────────────
-//
-// Two flavors:
-//   - One-call convenience builders for graph diagrams that need layout
-//     (`flowchartToSvg`, `classToSvg`, `erToSvg`). Internally run dagre.
-//   - Position-taking power-user builders (`buildFlowchartSvg(ir, positions)`
-//     etc.) for callers who want to compute layout themselves.
-//
-// Chart-shaped builders (pie, quadrant, journey, gantt, timeline, c4,
-// architecture, gitgraph) don't need layout — they're one-call already.
-export {
-  flowchartToSvg,
-  classToSvg,
-  erToSvg,
-} from './utils/diagrams/convenience';
-export {
-  buildFlowchartSvg,
-  buildErSvg,
-  buildPieSvg,
-  buildQuadrantSvg,
-  buildJourneySvg,
-  buildClassSvg,
-  buildStateSvg,
-  buildGanttSvg,
-  buildTimelineSvg,
-  buildMindmapSvg,
-  buildArchitectureSvg,
-  buildC4Svg,
-  buildGitGraphSvg,
-  svgStringToElement,
-} from './utils/diagrams/svgBuilders';
-export type { StateBuildPositions } from './utils/diagrams/svgBuilders';
-
-// ── ASCII builders (use directly for terminal / log / plain-text output) ─
-//
-// Phase 1 — IR → string. Mirrors the SVG builder family. Unicode
-// box-drawing characters; one builder per diagram type. `sourceToAscii`
-// is the one-call convenience for callers who only have a mermaid source.
-export {
-  buildFlowchartAscii,
-  buildStateAscii,
-  buildSequenceAscii,
-  buildClassAscii,
-  buildErAscii,
-  buildMindmapAscii,
-  buildGanttAscii,
-  buildJourneyAscii,
-  buildPieAscii,
-  buildTimelineAscii,
-  buildQuadrantAscii,
-  buildGitGraphAscii,
-  buildArchitectureAscii,
-  buildC4Ascii,
-} from './utils/diagrams/asciiBuilders';
-export { sourceToAscii, asciiFromIR } from './utils/diagrams/asciiSource';
+// ── Parsers, builders, layout, IR types ─────────────────────────────────
+export * from './headless';
 
 // ── Export pipeline (clipboard / download / serialize) ──────────────────
 export {
@@ -134,15 +79,8 @@ export type {
   SvgStringOptions,
 } from './utils/diagrams/export';
 
-// ── Layout primitive ─────────────────────────────────────────────────────
-export { layoutFlowchart } from './utils/diagrams/layout/dagreLayout';
-export type { NodeSize } from './utils/diagrams/layout/dagreLayout';
-
 // ── Dark-mode helpers ────────────────────────────────────────────────────
 export { isDarkMode, watchDarkMode } from './components/diagrams/darkMode';
 
 // ── Theme tokens ─────────────────────────────────────────────────────────
 export { getDiagramTheme } from './components/diagrams/shared/theme';
-
-// ── All IR / domain types ────────────────────────────────────────────────
-export type * from './utils/diagrams/types';

@@ -1,0 +1,6 @@
+flowchart LR
+  cart([Cart]) --> pay{Paid?}
+  pay -->|yes| ship[Ship order]
+  pay -->|no| retry[Retry card]
+  retry --> pay
+  ship --> db[(Orders)]

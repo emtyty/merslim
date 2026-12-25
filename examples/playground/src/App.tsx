@@ -7,7 +7,9 @@ import {
   isDarkMode,
   parseToIR,
   watchDarkMode,
+  DIAGRAM_LOOKS,
   type DiagramIR,
+  type DiagramLook,
   type RendererHandle,
 } from 'merslim';
 import { SAMPLES, type SampleKey } from './samples';
@@ -18,6 +20,7 @@ export default function App() {
   const [active, setActive] = useState<SampleKey>('flowchart');
   const [source, setSource] = useState<string>(SAMPLES.flowchart.source);
   const [dark, setDark] = useState<boolean>(isDarkMode);
+  const [look, setLook] = useState<DiagramLook>('default');
   const [error, setError] = useState<string | null>(null);
   const [ir, setIr] = useState<DiagramIR | null>(null);
   const handleRef = useRef<RendererHandle | null>(null);
@@ -76,6 +79,14 @@ export default function App() {
           ))}
         </nav>
 
+        <div className="looks" role="group" aria-label="Look">
+          {DIAGRAM_LOOKS.map((l) => (
+            <button key={l} className={`nav-btn ${l === look ? 'active' : ''}`} aria-pressed={l === look} onClick={() => setLook(l)}>
+              {l}
+            </button>
+          ))}
+        </div>
+
         <label className="editor-label">Source</label>
         <textarea
           className="editor"
@@ -101,6 +112,7 @@ export default function App() {
             key={`${active}-${dark}`}
             source={source}
             dark={dark}
+            look={look}
             handleRef={handleRef}
             onError={setError}
           />

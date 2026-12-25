@@ -32,6 +32,7 @@ import type {
   SequenceIR,
   SequenceMessage,
   SequenceNote,
+  SequenceStep,
   StateDiagramIR,
   StateNode,
   TimelineIR,
@@ -46,7 +47,7 @@ export function buildFlowchartAscii(ir: FlowchartIR): string {
 
   const sizes = new Map<string, { width: number; height: number }>();
   for (const node of ir.nodes) {
-    sizes.set(node.id, boxSizeForLabel(node.label || node.id));
+    sizes.set(node.id, boxSizeForLabel(oneLine(node.label || node.id)));
   }
   const { positions } = layoutFlowchartAscii(ir, sizes);
 
@@ -54,14 +55,15 @@ export function buildFlowchartAscii(ir: FlowchartIR): string {
   for (const node of ir.nodes) {
     const pos = positions.get(node.id);
     if (!pos) continue;
-    drawLabeledBox(canvas, pos.col, pos.row, pos.width, pos.height, node.label || node.id);
+    drawLabeledBox(canvas, pos.col, pos.row, pos.width, pos.height, oneLine(node.label || node.id));
   }
   for (const edge of ir.edges) {
+    if (edge.kind === 'invisible') continue;
     const a = positions.get(edge.source);
     const b = positions.get(edge.target);
     if (!a || !b) continue;
     routeOrthogonal(canvas, a, b, {
-      label: edge.label,
+      label: edge.label && oneLine(edge.label),
       dashed: edge.kind === 'dashed' || edge.kind === 'dotted',
       noArrow: edge.arrow?.target === 'none',
     });
@@ -97,7 +99,7 @@ function stateLabel(s: StateNode): string {
 
 // ── Sequence ────────────────────────────────────────────────────────────
 
-const SEQ_LANE_WIDTH = 16; // character cells between participant centers
+const SEQ_LANE_WIDTH = 16; // least character cells between participant centers
 const SEQ_HEADER_ROW = 1;
 const SEQ_HEADER_HEIGHT = 3;
 const SEQ_FIRST_STEP_ROW = SEQ_HEADER_HEIGHT + 1; // first row below headers
@@ -106,25 +108,34 @@ export function buildSequenceAscii(ir: SequenceIR): string {
   const canvas = new AsciiCanvas();
   if (ir.participants.length === 0) return '';
 
+  // Widen the lanes until every label fits between its two participants.
+  const index = new Map(ir.participants.map((p, i) => [p.id, i]));
+  let laneWidth = Math.max(SEQ_LANE_WIDTH, ...ir.participants.map((p) => oneLine(p.label).length + 6));
+  for (const step of ir.steps) {
+    if (step.kind !== 'message') continue;
+    const span = Math.abs((index.get(step.from) ?? 0) - (index.get(step.to) ?? 0));
+    if (span > 0) laneWidth = Math.max(laneWidth, Math.ceil((oneLine(step.label).length + 3) / span));
+  }
+  laneWidth = Math.min(laneWidth, 60);
+
   // Lane center columns
   const laneCenters = new Map<string, number>();
   ir.participants.forEach((p, i) => {
-    laneCenters.set(p.id, 2 + i * SEQ_LANE_WIDTH + Math.floor(SEQ_LANE_WIDTH / 2));
+    laneCenters.set(p.id, 2 + i * laneWidth + Math.floor(laneWidth / 2));
   });
 
   // Header boxes
   for (const p of ir.participants) {
     const center = laneCenters.get(p.id)!;
-    const w = Math.max(7, p.label.length + 4);
+    const w = Math.max(7, oneLine(p.label).length + 4);
     const col = center - Math.floor(w / 2);
-    drawLabeledBox(canvas, col, SEQ_HEADER_ROW, w, SEQ_HEADER_HEIGHT, p.label);
+    drawLabeledBox(canvas, col, SEQ_HEADER_ROW, w, SEQ_HEADER_HEIGHT, oneLine(p.label));
   }
 
   // Step rows and lifelines
   let row = SEQ_FIRST_STEP_ROW;
   for (const step of ir.steps) {
-    if (step.kind === 'message') drawSequenceMessage(canvas, step, laneCenters, row);
-    else drawSequenceNote(canvas, step, laneCenters, row);
+    drawSequenceStep(canvas, step, laneCenters, row);
     row += 2;
   }
 
@@ -140,12 +151,31 @@ export function buildSequenceAscii(ir: SequenceIR): string {
   // Now redraw step content on TOP of the lifelines.
   row = SEQ_FIRST_STEP_ROW;
   for (const step of ir.steps) {
-    if (step.kind === 'message') drawSequenceMessage(canvas, step, laneCenters, row);
-    else drawSequenceNote(canvas, step, laneCenters, row);
+    drawSequenceStep(canvas, step, laneCenters, row);
     row += 2;
   }
 
   return canvas.toString();
+}
+
+function drawSequenceStep(canvas: AsciiCanvas, step: SequenceStep, laneCenters: Map<string, number>, row: number): void {
+  switch (step.kind) {
+    case 'message':
+      return drawSequenceMessage(canvas, step, laneCenters, row);
+    case 'note':
+      return drawSequenceNote(canvas, step, laneCenters, row);
+    case 'block-start':
+      return canvas.drawText(0, row, `[${step.block}${step.label ? ` ${oneLine(step.label)}` : ''}]`);
+    case 'block-branch':
+      return canvas.drawText(0, row, `[else${step.label ? ` ${oneLine(step.label)}` : ''}]`);
+    case 'block-end':
+      return canvas.drawText(0, row, '[end]');
+  }
+}
+
+/** Text output has one line per label. */
+function oneLine(text: string): string {
+  return text.replace(/\s*<br\s*\/?>\s*/gi, ' ');
 }
 
 function drawLifeline(canvas: AsciiCanvas, col: number, rowStart: number, rowEnd: number): void {
@@ -161,6 +191,7 @@ function drawSequenceMessage(
   const from = laneCenters.get(msg.from);
   const to = laneCenters.get(msg.to);
   if (from === undefined || to === undefined) return;
+  const label = oneLine(msg.label);
 
   if (from === to) {
     // Self-message: render as a small loop on the right of the lane.
@@ -169,7 +200,7 @@ function drawSequenceMessage(
     canvas.put(from + 4, row, '┐');
     canvas.put(from + 4, row + 1, '┘');
     canvas.put(from + 1, row + 1, '◀');
-    canvas.drawText(from + 6, row, msg.label);
+    canvas.drawText(from + 6, row, label);
     return;
   }
 
@@ -185,10 +216,11 @@ function drawSequenceMessage(
   }
   // Tail tick on the source lane
   canvas.put(from, row, '┤');
+  if (msg.bidirectional) canvas.put(to < from ? b - 1 : a + 1, row, to < from ? '▶' : '◀');
   // Label centered above the line
-  if (msg.label) {
-    const midCol = Math.floor((a + b) / 2) - Math.floor(msg.label.length / 2);
-    canvas.drawText(midCol, row - 1, msg.label);
+  if (label) {
+    const midCol = Math.floor((a + b) / 2) - Math.floor(label.length / 2);
+    canvas.drawText(midCol, row - 1, label);
   }
 }
 
@@ -204,9 +236,9 @@ function drawSequenceNote(
   if (cols.length === 0) return;
 
   const anchorCol = cols[0];
-  const labelW = note.text.length + 4;
+  const labelW = oneLine(note.text).length + 4;
   const startCol = note.side === 'left' ? Math.max(0, anchorCol - labelW - 1) : anchorCol + 2;
-  drawLabeledBox(canvas, startCol, row - 1, labelW, 3, note.text);
+  drawLabeledBox(canvas, startCol, row - 1, labelW, 3, oneLine(note.text));
 }
 
 // ── Class diagram ───────────────────────────────────────────────────────

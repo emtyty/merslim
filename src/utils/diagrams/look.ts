@@ -1,0 +1,339 @@
+// Drawing modes. A look restyles a finished SVG, so every diagram type gets
+// it for free; only edge routing (`technical` runs edges at right angles) and
+// pie shades are decided earlier, in the builders.
+
+/**
+ * - `default`: soft colors, rounded corners, curved edges.
+ * - `sketch`: hand-drawn lines and lettering, for drafts.
+ * - `technical`: grayscale, square corners, right-angled edges, for print.
+ */
+export type DiagramLook = 'default' | 'sketch' | 'technical';
+
+export const DIAGRAM_LOOKS: readonly DiagramLook[] = ['default', 'sketch', 'technical'];
+
+/** Our names, plus mermaid's own `classic` and `handDrawn`. */
+export function parseLook(name: string): DiagramLook | undefined {
+  const key = name.toLowerCase();
+  if (key === 'classic') return 'default';
+  if (key === 'handdrawn') return 'sketch';
+  return DIAGRAM_LOOKS.find((l) => l === key);
+}
+
+export function applyLook(svg: string, look: DiagramLook = 'default'): string {
+  if (look === 'default') return svg;
+  const canvas = parseColor(svg.match(/<rect\b[^>]*\bfill="([^"]*)"/)?.[1] ?? '');
+  const dark = canvas !== null && luminance(canvas) < 0.5;
+  const restyle = look === 'sketch' ? sketchTag : technicalTag;
+  let inDefs = false;
+  // Builders escape `<` and `>` in text and attributes, so tags are safe to match.
+  return svg.replace(/<(\/?)([a-zA-Z]+)([^<>]*?)(\/?)>/g, (tag, closing: string, name: string, rest: string, selfClosed: string) => {
+    if (name === 'defs') inDefs = !closing;
+    if (closing) return tag;
+    const attrs = readAttrs(rest);
+    // The colored edge of a flowchart box follows its outline exactly; both
+    // looks change that outline.
+    if (attrs.get('class') === 'accent') return '';
+    return restyle(name, attrs, { dark, inDefs, selfClosed: selfClosed !== '' }) ?? tag;
+  });
+}
+
+interface TagContext {
+  dark: boolean;
+  inDefs: boolean;
+  selfClosed: boolean;
+}
+type Attrs = Map<string, string>;
+
+function readAttrs(text: string): Attrs {
+  const attrs: Attrs = new Map();
+  for (const m of text.matchAll(/([\w:-]+)=(?:"([^"]*)"|'([^']*)')/g)) attrs.set(m[1], m[2] ?? m[3]);
+  return attrs;
+}
+
+function writeTag(name: string, attrs: Attrs, selfClosed: boolean): string {
+  let out = `<${name}`;
+  for (const [key, value] of attrs) out += value.includes('"') ? ` ${key}='${value}'` : ` ${key}="${value}"`;
+  return `${out}${selfClosed ? '/' : ''}>`;
+}
+
+// ── Colors ───────────────────────────────────────────────────────────────
+
+type Rgba = [r: number, g: number, b: number, a: number];
+
+/** Names people use in `style` and `classDef`; others keep their color. */
+const NAMED: Record<string, string> = {
+  black: '#000', white: '#fff', gray: '#808080', grey: '#808080', silver: '#c0c0c0', lightgray: '#d3d3d3', lightgrey: '#d3d3d3',
+  red: '#f00', green: '#008000', blue: '#00f', yellow: '#ff0', orange: '#ffa500', purple: '#800080', pink: '#ffc0cb',
+  brown: '#a52a2a', cyan: '#0ff', magenta: '#f0f', lime: '#0f0', teal: '#008080', navy: '#000080', maroon: '#800000',
+  olive: '#808000', gold: '#ffd700', lightblue: '#add8e6', lightgreen: '#90ee90', lightyellow: '#ffffe0', lightpink: '#ffb6c1',
+};
+
+function parseColor(color: string): Rgba | null {
+  const name = color.trim().toLowerCase();
+  const text = Object.hasOwn(NAMED, name) ? NAMED[name] : color.trim();
+  const hex = text.match(/^#([\da-f]{3,8})$/i)?.[1];
+  if (hex && hex.length !== 5 && hex.length !== 7) {
+    const full = hex.length <= 4 ? [...hex].map((c) => c + c).join('') : hex;
+    const [r, g, b, a] = [0, 2, 4, 6].map((i) => parseInt(full.slice(i, i + 2) || 'ff', 16));
+    return [r, g, b, a / 255];
+  }
+  const rgb = text.match(/^rgba?\(([^)]*)\)$/i)?.[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+  if (rgb && (rgb.length === 3 || rgb.length === 4) && rgb.every(Number.isFinite)) return [rgb[0], rgb[1], rgb[2], rgb[3] ?? 1];
+  return null;
+}
+
+function formatColor([r, g, b, a]: Rgba): string {
+  const c = [r, g, b].map((v) => Math.round(Math.max(0, Math.min(255, v))));
+  return a < 1 ? `rgba(${c.join(',')},${Math.round(a * 100) / 100})` : `#${c.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** Relative luminance as in WCAG, 0 to 1. */
+function luminance([r, g, b]: Rgba): number {
+  const lin = [r, g, b].map((v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return lin[0] * 0.2126 + lin[1] * 0.7152 + lin[2] * 0.0722;
+}
+
+/** The gray of equal luminance, which leaves every text contrast as it was. */
+function gray(c: Rgba): Rgba {
+  const y = luminance(c);
+  const v = 255 * (y <= 0.0031308 ? y * 12.92 : 1.055 * y ** (1 / 2.4) - 0.055);
+  return [v, v, v, c[3]];
+}
+
+/** Move a line color away from the canvas. Lines in the canvas color itself
+ *  (gaps between pie slices) stay. */
+function strengthen(c: Rgba, dark: boolean, amount: number): Rgba {
+  const y = luminance(c);
+  if (dark ? y < 0.012 : y > 0.97) return c;
+  const [r, g, b] = c.slice(0, 3).map((v) => (dark ? 255 - (255 - v) * amount : v * amount));
+  return [r, g, b, c[3]];
+}
+
+function mapColor(attrs: Attrs, key: string, fn: (c: Rgba) => Rgba): void {
+  const color = parseColor(attrs.get(key) ?? '');
+  if (color) attrs.set(key, formatColor(fn(color)));
+}
+
+// ── Technical ────────────────────────────────────────────────────────────
+
+function technicalTag(name: string, attrs: Attrs, { dark, inDefs, selfClosed }: TagContext): string {
+  const line = (c: Rgba) => strengthen(gray(c), dark, dark ? 0.6 : 0.5);
+  // Arrowheads are filled shapes that belong to a line.
+  mapColor(attrs, 'fill', inDefs ? line : gray);
+  mapColor(attrs, 'stroke', line);
+  // Pills and state boxes keep their shape: there it carries meaning.
+  if (name === 'rect' && Number(attrs.get('rx') ?? 0) < 14) {
+    attrs.delete('rx');
+    attrs.delete('ry');
+  }
+  return writeTag(name, attrs, selfClosed);
+}
+
+/** Shades for neighbouring pie slices, far apart from each other. */
+export const TECHNICAL_SHADES = ['#404040', '#a3a3a3', '#6b6b6b', '#d4d4d4', '#525252', '#bdbdbd', '#878787', '#e5e5e5'];
+
+/** Gantt bars, whose colors would otherwise turn into the same gray. */
+export const TECHNICAL_TASKS: Record<string, { fill: string; stroke: string } | undefined> = {
+  done: { fill: '#f0f0f0', stroke: '#a3a3a3' },
+  active: { fill: '#a3a3a3', stroke: '#a3a3a3' },
+  crit: { fill: '#525252', stroke: '#a3a3a3' },
+};
+
+// ── Sketch ───────────────────────────────────────────────────────────────
+
+const HAND_FONT = '"Comic Neue", "Chalkboard SE", "Comic Sans MS", "Comic Relief", ui-rounded, "Segoe UI", sans-serif';
+
+function sketchTag(name: string, attrs: Attrs, { dark, inDefs, selfClosed }: TagContext): string | null {
+  if (attrs.has('font-family')) attrs.set('font-family', HAND_FONT);
+  mapColor(attrs, 'stroke', (c) => strengthen(c, dark, dark ? 0.85 : 0.72));
+  if (inDefs) {
+    mapColor(attrs, 'fill', (c) => strengthen(c, dark, dark ? 0.85 : 0.72));
+    return writeTag(name, attrs, selfClosed);
+  }
+  const stroke = attrs.get('stroke');
+  const outline = stroke && stroke !== 'none' ? outlineOf(name, attrs) : null;
+  if (!outline) return writeTag(name, attrs, selfClosed);
+
+  const fill = attrs.get('fill');
+  const filled = name !== 'line' && fill !== undefined && fill !== 'none';
+  // Lines and dashes are drawn once; the outline of a shape twice, like a pen
+  // going around again. Seeding by position keeps the output reproducible.
+  const single = attrs.has('stroke-dasharray') || attrs.has('marker-end') || attrs.has('marker-start') || !isClosed(outline);
+  const random = seeded(`${name}${[...attrs].join()}`);
+  const d = wobble(outline, random, single) + (single ? '' : wobble(outline, random, false));
+
+  const pen: Attrs = new Map([['d', d], ['fill', 'none'], ['stroke-linecap', 'round'], ['stroke-linejoin', 'round']]);
+  for (const [key, value] of attrs) if (/^(stroke|marker|opacity|transform)/.test(key)) pen.set(key, value);
+  if (!filled) return writeTag('path', pen, true);
+  for (const key of [...attrs.keys()]) if (key.startsWith('stroke')) attrs.delete(key);
+  return writeTag(name, attrs, true) + writeTag('path', pen, true);
+}
+
+interface Pt {
+  x: number;
+  y: number;
+}
+/** A subpath: start point, then cubic segments (straight ones flagged). */
+interface Stroke {
+  start: Pt;
+  segments: { c1: Pt; c2: Pt; to: Pt; straight: boolean }[];
+}
+
+const same = (a: Pt, b: Pt) => Math.abs(a.x - b.x) < 0.01 && Math.abs(a.y - b.y) < 0.01;
+const isClosed = (strokes: Stroke[]) =>
+  strokes.length > 0 && strokes.every((s) => s.segments.length > 1 && same(s.start, s.segments[s.segments.length - 1].to));
+
+function seeded(text: string): () => number {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return () => {
+    h = Math.imul(h ^ (h >>> 15), 2246822507) + 0x6d2b79f5;
+    return ((h ^ (h >>> 13)) >>> 0) / 4294967296;
+  };
+}
+
+/** `anchored` keeps the points in place, so arrows still touch their node. */
+function wobble(strokes: Stroke[], random: () => number, anchored: boolean): string {
+  const n = (v: number) => Math.round(v * 10) / 10;
+  const off = (p: Pt, by: number) => `${n(p.x + (random() * 2 - 1) * by)} ${n(p.y + (random() * 2 - 1) * by)}`;
+  let d = '';
+  for (const { start, segments } of strokes) {
+    const slip = anchored ? 0 : 1.3;
+    d += `M ${off(start, slip)}`;
+    let from = start;
+    for (const s of segments) {
+      const length = Math.hypot(s.to.x - from.x, s.to.y - from.y);
+      const bend = Math.min(s.straight ? 3 : 2, length * 0.035);
+      d += ` C ${off(s.c1, bend)}, ${off(s.c2, bend)}, ${off(s.to, slip)}`;
+      from = s.to;
+    }
+    d += ' ';
+  }
+  return d;
+}
+
+function straightTo(from: Pt, to: Pt): Stroke['segments'][number] {
+  const at = (t: number) => ({ x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t });
+  return { c1: at(1 / 3), c2: at(2 / 3), to, straight: true };
+}
+
+function outlineOf(name: string, attrs: Attrs): Stroke[] | null {
+  const num = (key: string) => Number(attrs.get(key) ?? 0);
+  switch (name) {
+    case 'line':
+      return parsePath(`M ${num('x1')} ${num('y1')} L ${num('x2')} ${num('y2')}`);
+    case 'polygon':
+      return parsePath(`M ${attrs.get('points')} Z`);
+    case 'polyline':
+      return parsePath(`M ${attrs.get('points')}`);
+    case 'path':
+      return parsePath(attrs.get('d') ?? '');
+    case 'circle':
+    case 'ellipse': {
+      const [cx, cy] = [num('cx'), num('cy')];
+      const rx = num(name === 'circle' ? 'r' : 'rx');
+      const ry = num(name === 'circle' ? 'r' : 'ry');
+      return parsePath(`M ${cx - rx} ${cy} A ${rx} ${ry} 0 0 1 ${cx + rx} ${cy} A ${rx} ${ry} 0 0 1 ${cx - rx} ${cy} Z`);
+    }
+    case 'rect': {
+      const [x, y, w, h] = [num('x'), num('y'), num('width'), num('height')];
+      const r = Math.min(num('rx'), w / 2, h / 2);
+      if (!r) return parsePath(`M ${x} ${y} H ${x + w} V ${y + h} H ${x} Z`);
+      const arc = (tx: number, ty: number) => `A ${r} ${r} 0 0 1 ${tx} ${ty}`;
+      return parsePath(
+        `M ${x + r} ${y} H ${x + w - r} ${arc(x + w, y + r)} V ${y + h - r} ${arc(x + w - r, y + h)} H ${x + r} ${arc(x, y + h - r)} V ${y + r} ${arc(x + r, y)} Z`,
+      );
+    }
+    default:
+      return null;
+  }
+}
+
+/** The path commands our builders emit: M L H V C Q A Z, either case. */
+function parsePath(d: string): Stroke[] | null {
+  const strokes: Stroke[] = [];
+  let at: Pt = { x: 0, y: 0 };
+  for (const [, command, args] of d.matchAll(/([a-zA-Z])([^a-zA-Z]*)/g)) {
+    const v = (args.match(/-?(?:\d+\.?\d*|\.\d+)/g) ?? []).map(Number);
+    const relative = command !== command.toUpperCase();
+    const pt = (x: number, y: number): Pt => (relative ? { x: at.x + x, y: at.y + y } : { x, y });
+    const add = (segment: Stroke['segments'][number]) => {
+      if (!same(at, segment.to)) strokes[strokes.length - 1].segments.push(segment);
+      at = segment.to;
+    };
+    const kind = command.toUpperCase();
+    if (kind !== 'M' && strokes.length === 0) return null;
+    switch (kind) {
+      case 'M':
+        at = pt(v[0], v[1]);
+        strokes.push({ start: at, segments: [] });
+        for (let i = 2; i + 1 < v.length; i += 2) add(straightTo(at, pt(v[i], v[i + 1])));
+        break;
+      case 'L':
+        for (let i = 0; i + 1 < v.length; i += 2) add(straightTo(at, pt(v[i], v[i + 1])));
+        break;
+      case 'H':
+        for (const x of v) add(straightTo(at, { x: relative ? at.x + x : x, y: at.y }));
+        break;
+      case 'V':
+        for (const y of v) add(straightTo(at, { x: at.x, y: relative ? at.y + y : y }));
+        break;
+      case 'C':
+        for (let i = 0; i + 5 < v.length; i += 6) {
+          add({ c1: pt(v[i], v[i + 1]), c2: pt(v[i + 2], v[i + 3]), to: pt(v[i + 4], v[i + 5]), straight: false });
+        }
+        break;
+      case 'Q':
+        for (let i = 0; i + 3 < v.length; i += 4) {
+          const q = pt(v[i], v[i + 1]);
+          const to = pt(v[i + 2], v[i + 3]);
+          const towards = (p: Pt) => ({ x: p.x + ((q.x - p.x) * 2) / 3, y: p.y + ((q.y - p.y) * 2) / 3 });
+          add({ c1: towards(at), c2: towards(to), to, straight: false });
+        }
+        break;
+      case 'A':
+        for (let i = 0; i + 6 < v.length; i += 7) {
+          for (const s of arcTo(at, v[i], v[i + 1], v[i + 3] !== 0, v[i + 4] !== 0, pt(v[i + 5], v[i + 6]))) add(s);
+        }
+        break;
+      case 'Z':
+        add(straightTo(at, strokes[strokes.length - 1].start));
+        break;
+      default:
+        return null;
+    }
+  }
+  return strokes;
+}
+
+/** Elliptical arc (unrotated) as cubics of at most a quarter turn each. */
+function arcTo(from: Pt, rx: number, ry: number, large: boolean, sweep: boolean, to: Pt): Stroke['segments'] {
+  if (!rx || !ry || same(from, to)) return [straightTo(from, to)];
+  // Solve on the unit circle, half way between the two points.
+  const hx = (from.x - to.x) / 2 / rx;
+  const hy = (from.y - to.y) / 2 / ry;
+  const dist = Math.hypot(hx, hy);
+  const scale = Math.max(1, dist);
+  const [a, b] = [rx * scale, ry * scale];
+  const [ux, uy] = [hx / scale, hy / scale];
+  const len = Math.hypot(ux, uy);
+  const h = Math.sqrt(Math.max(0, 1 - len * len)) * (large === sweep ? -1 : 1);
+  const center = { x: (h * uy) / len, y: (-h * ux) / len };
+  const start = Math.atan2(uy - center.y, ux - center.x);
+  let turn = Math.atan2(-uy - center.y, -ux - center.x) - start;
+  if (sweep && turn < 0) turn += Math.PI * 2;
+  if (!sweep && turn > 0) turn -= Math.PI * 2;
+  const mid = { x: (from.x + to.x) / 2 + center.x * a, y: (from.y + to.y) / 2 + center.y * b };
+  const steps = Math.max(1, Math.ceil(Math.abs(turn) / (Math.PI / 2) - 1e-6));
+  const step = turn / steps;
+  const k = (4 / 3) * Math.tan(step / 4);
+  const on = (t: number, along: number): Pt => ({
+    x: mid.x + a * (Math.cos(t) - along * Math.sin(t)),
+    y: mid.y + b * (Math.sin(t) + along * Math.cos(t)),
+  });
+  return Array.from({ length: steps }, (_, i) => {
+    const t0 = start + i * step;
+    const t1 = t0 + step;
+    return { c1: on(t0, k), c2: on(t1, -k), to: i === steps - 1 ? to : on(t1, 0), straight: false };
+  });
+}
