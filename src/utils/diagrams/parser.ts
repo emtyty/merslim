@@ -4,10 +4,11 @@
 // mermaid. Lines a parser cannot use are reported as warnings on the
 // ParseResult, so callers can tell a complete diagram from a partial one.
 //
-// Flowcharts live in ./flowchartParser.ts.
+// Flowcharts live in ./flowchartParser.ts, XY charts in ./xyChartParser.ts.
 
 import { parseLook, type DiagramLook } from './look';
 import { parseFlowchart } from './flowchartParser';
+import { parseXYChart } from './xyChartParser';
 import { decodeEntities, noWarn, quoteSource, stripQuotes, own, warnUnknown, type Warn } from './parserShared';
 import type {
   ArchSide,
@@ -68,6 +69,7 @@ const HEADER_KEYWORDS: { re: RegExp; type: RecognizedDiagramType }[] = [
   { re: /^gantt\b/i, type: 'gantt' },
   { re: /^pie\b/i, type: 'pie' },
   { re: /^quadrantchart\b/i, type: 'quadrant' },
+  { re: /^xychart(-beta)?\b/i, type: 'xychart' },
   { re: /^mindmap\b/i, type: 'mindmap' },
   { re: /^gitgraph\b/i, type: 'gitgraph' },
   { re: /^timeline\b/i, type: 'timeline' },
@@ -189,6 +191,7 @@ const PARSERS: { [T in DiagramType]: (source: string, warn: Warn) => Extract<Dia
   flowchart: parseFlowchart,
   pie: parsePieChart,
   quadrant: parseQuadrantChart,
+  xychart: parseXYChart,
   journey: parseJourney,
   sequence: parseSequence,
   class: parseClassDiagram,
@@ -210,6 +213,8 @@ function isEmptyIR(ir: DiagramIR): boolean {
       return ir.slices.length === 0;
     case 'quadrant':
       return ir.points.length === 0 && !ir.quadrantLabels;
+    case 'xychart':
+      return ir.series.every((s) => s.values.every((v) => v === null));
     case 'journey':
       return ir.sections.every((s) => s.tasks.length === 0);
     case 'sequence':
@@ -266,7 +271,7 @@ export async function parseToIR(source: string): Promise<ParseResult> {
   }
 }
 
-const TITLED_TYPES = new Set<DiagramType>(['pie', 'quadrant', 'journey', 'sequence', 'gantt', 'timeline', 'c4', 'gitgraph']);
+const TITLED_TYPES = new Set<DiagramType>(['pie', 'quadrant', 'xychart', 'journey', 'sequence', 'gantt', 'timeline', 'c4', 'gitgraph']);
 
 export { parseFlowchart };
 

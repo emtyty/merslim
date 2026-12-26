@@ -118,6 +118,16 @@ export const SAMPLES: Record<string, { label: string; source: string }> = {
   Campaign B: [0.2, 0.6]
   Campaign C: [0.7, 0.3]`,
   },
+  xychart: {
+    label: 'XY chart',
+    source: `xychart-beta
+  title "Revenue and target"
+  x-axis [Jan, Feb, Mar, Apr, May, Jun]
+  y-axis "EUR (k)"
+  bar "Online" [42, 48, 61, 58, 72, 85]
+  bar "Stores" [55, 51, 49, 52, 47, 44]
+  line "Target" [50, 52, 55, 58, 62, 66]`,
+  },
   journey: {
     label: 'Journey',
     source: `journey

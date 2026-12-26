@@ -1,6 +1,6 @@
 ---
 name: merslim
-description: Draw a diagram as an SVG file or as plain text from mermaid syntax, without a browser. Use when asked to draw, visualize or update a flowchart, architecture, sequence, class, ER, state, C4, gantt, timeline, mindmap, pie, quadrant, journey or git graph diagram, or to render or check a .mmd file.
+description: Draw a diagram as an SVG file or as plain text from mermaid syntax, without a browser. Use when asked to draw, visualize or update a flowchart, architecture, sequence, class, ER, state, C4, gantt, timeline, mindmap, pie, quadrant, journey or git graph diagram, or a bar or line chart, or to render or check a .mmd file.
 ---
 
 # Drawing diagrams with merslim
@@ -190,6 +190,21 @@ mindmap
     Users
       Admins
     Billing
+```
+
+### Bar and line chart
+
+One value per category. Name the series to get a legend. Leave the range off
+`y-axis` to fit it to the values. Add `horizontal` after `xychart-beta` for
+long category names.
+
+```mermaid
+xychart-beta
+  title "Revenue"
+  x-axis [Jan, Feb, Mar]
+  y-axis "EUR (k)"
+  bar "Actual" [42, 48, 61]
+  line "Target" [50, 52, 55]
 ```
 
 ### Timeline, pie, quadrant, journey, git graph

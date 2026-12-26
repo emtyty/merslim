@@ -1,7 +1,7 @@
 {
   "name": "merslim",
   "version": "0.4.1",
-  "description": "A slimmer mermaid — SVG + ASCII diagram renderer for mermaid-style syntax. 14 native diagram types, zero mermaid runtime dependency.",
+  "description": "A slimmer mermaid — SVG + ASCII diagram renderer for mermaid-style syntax. 15 native diagram types, zero mermaid runtime dependency.",
   "license": "MIT",
   "type": "module",
   "repository": {
@@ -54,6 +54,7 @@
     "flowchart",
     "sequence",
     "gantt",
+    "chart",
     "svg",
     "ascii",
     "terminal",

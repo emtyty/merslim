@@ -182,6 +182,33 @@ export interface QuadrantChartIR {
   points: QuadrantPoint[];
 }
 
+/** One axis of an XY chart. Only the x axis may have categories. */
+export interface XYChartAxis {
+  title?: string;
+  categories?: string[];
+  /** Shown from `min` to `max`; reversed when `min` is the larger one. */
+  range?: { min: number; max: number };
+}
+export interface XYChartSeries {
+  kind: 'bar' | 'line';
+  /** Named series are listed in the legend. */
+  name?: string;
+  /** One per x-axis category, or spread evenly over its range. Null is a gap. */
+  values: (number | null)[];
+  /** Text next to single values, by index. */
+  labels?: (string | undefined)[];
+}
+export interface XYChartIR {
+  type: 'xychart';
+  title?: string;
+  /** Bars run sideways, with the x axis on the left. */
+  horizontal?: boolean;
+  xAxis: XYChartAxis;
+  /** Without a range, it is fitted to the values. */
+  yAxis: Omit<XYChartAxis, 'categories'>;
+  series: XYChartSeries[];
+}
+
 export interface JourneyTask {
   label: string;
   score: number; // typically 1..7
@@ -517,6 +544,7 @@ export type DiagramIR =
   | ERDiagramIR
   | PieChartIR
   | QuadrantChartIR
+  | XYChartIR
   | JourneyIR
   | SequenceIR
   | ClassDiagramIR

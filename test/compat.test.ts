@@ -12,7 +12,7 @@ function nonEmptyIR(ir: unknown): boolean {
   const r = ir as Record<string, unknown>;
   // Heuristic: every IR variant should have ≥1 of these populated for a
   // non-trivial source.
-  const arrays = ['nodes', 'edges', 'tasks', 'events', 'slices', 'points', 'classes', 'states', 'elements', 'ops', 'sections', 'participants', 'steps'];
+  const arrays = ['nodes', 'edges', 'tasks', 'events', 'slices', 'points', 'classes', 'states', 'elements', 'ops', 'series', 'sections', 'participants', 'steps'];
   for (const k of arrays) {
     const v = r[k];
     if (Array.isArray(v) && v.length > 0) return true;
@@ -98,7 +98,7 @@ describe('Corpus health', () => {
     const expected = [
       'flowchart', 'sequence', 'er', 'class', 'state',
       'gantt', 'timeline', 'pie', 'quadrant', 'journey',
-      'mindmap', 'architecture', 'c4', 'gitgraph',
+      'mindmap', 'architecture', 'c4', 'gitgraph', 'xychart',
     ];
     for (const t of expected) expect(covered).toContain(t);
   });

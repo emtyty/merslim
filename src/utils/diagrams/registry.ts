@@ -27,6 +27,7 @@ import type {
   SequenceIR,
   StateDiagramIR,
   TimelineIR,
+  XYChartIR,
 } from './types';
 
 /** What every renderer exposes via a forwarded ref so the export pipeline
@@ -73,7 +74,9 @@ export type IRForType<T extends DiagramType> = T extends 'flowchart'
                           ? C4IR
                           : T extends 'gitgraph'
                             ? GitGraphIR
-                            : DiagramIR;
+                            : T extends 'xychart'
+                              ? XYChartIR
+                              : DiagramIR;
 
 export interface RendererProps<T extends DiagramType = DiagramType> {
   ir: IRForType<T>;
