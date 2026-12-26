@@ -310,19 +310,33 @@ of a pie with up to six, gets the highlight color.
 
 ### Highlight
 
-`presentation` can point at one thing in any diagram. Name it by its label:
+Point at what matters in any diagram and any look. Name it by its label, and
+everything else fades:
 
 ```yaml
 ---
 config:
-  look: presentation
-  highlight: Won
+  highlight: Ship
 ---
 ```
 
-It is also an option and prop (`highlight: 'Won'`) and a flag (`--highlight Won`).
-A bar or pie slice gets the highlight color. In other diagrams, and in charts
-with several series, everything else fades.
+It is also an option and prop (`highlight: 'Ship'`) and a flag (`--highlight Ship`).
+Give a list for several, or repeat the flag. In flowchart, state, class, ER,
+architecture and C4 diagrams, arrows make a path, such as the two critical paths
+here:
+
+```yaml
+---
+config:
+  highlight:
+    - Order --> Pay --> Ship
+    - Order --> Reserve --> Ship
+---
+```
+
+A path keeps its nodes and only the lines along it. Steps in between may be left
+out: the shortest way is taken, along the arrows if there is one. Name a step to
+choose another way. In an init block, write `"highlight": ["A --> B", "C"]`.
 
 | Diagram | What it can name |
 |---|---|
@@ -336,10 +350,14 @@ with several series, everything else fades.
 | XY chart | A category with bars, or a named series |
 | Pie | A slice |
 
-Edges and messages of the highlighted item stay strong too. Where labels are
-long, the id works as well. `none` turns off the automatic highlight, and a name
-that matches nothing is reported in `warnings`. `highlightLabels(ir)` lists the
-labels of a diagram, for a picker.
+Named on its own, an item keeps its edges and messages strong too. Where labels
+are long, the id works as well. What matches nothing is reported in `warnings`,
+and the rest still applies. `highlightLabels(ir)` lists the labels of a diagram,
+for a picker, and `highlightProblems(ir, highlight)` returns those messages.
+
+In `presentation`, a pie slice or a bar of a single series gets the highlight
+color instead, and the largest one does if you name nothing. `none` turns that
+off.
 
 ## Dark mode
 
@@ -366,7 +384,7 @@ useEffect(() => watchDarkMode(setDark), []);
 
 | Export | Type | Purpose |
 |---|---|---|
-| `parseToIR(source)` | `(string) => Promise<ParseResult>` | Mermaid syntax → typed IR. On success, narrows to `{ ok: true, type: DiagramType, ir: DiagramIR, warnings: ParseWarning[], title?: string, look?: DiagramLook, accent?: string, highlight?: string }`. |
+| `parseToIR(source)` | `(string) => Promise<ParseResult>` | Mermaid syntax → typed IR. On success, narrows to `{ ok: true, type: DiagramType, ir: DiagramIR, warnings: ParseWarning[], title?: string, look?: DiagramLook, accent?: string, highlight?: string \| string[] }`. |
 | `detectDiagramType(source)` | `(string) => Promise<RecognizedDiagramType \| null>` | Lightweight first-line check. Returns `null` for empty input, `'unsupported'` for unrecognized headers. |
 
 ### Builders (headless)

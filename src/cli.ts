@@ -26,8 +26,9 @@ Options:
                         right angles) or presentation (solid brand colors)
       --accent <color>  Brand color for presentation, such as "#0f4c81"
       --highlight <label>
-                        What to highlight in presentation, by its label,
-                        or none
+                        What to highlight, by its label, or a path such as
+                        "A --> B --> C". Repeat it for more. The rest fades.
+                        none turns off the automatic one in presentation
       --strict          Fail, and write nothing, if there are warnings
   -h, --help            Show this help
   -v, --version         Show the version
@@ -52,7 +53,7 @@ function parse(argv: string[]) {
         dark: { type: 'boolean' },
         look: { type: 'string', short: 'l' },
         accent: { type: 'string' },
-        highlight: { type: 'string' },
+        highlight: { type: 'string', multiple: true },
         strict: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
         version: { type: 'boolean', short: 'v' },

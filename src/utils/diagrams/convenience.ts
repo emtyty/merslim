@@ -6,7 +6,7 @@
 import { asciiFromIR } from './asciiSource';
 import { layoutFlowchart } from './layout/dagreLayout';
 import { applyLook, isRightAngled, type DiagramLook } from './look';
-import { canHighlight, findLabel, itemLabels } from './highlight';
+import { findLabel, highlightList, isNone, isPath, itemLabels, noPaths, notFound, resolveHighlight, type Highlight } from './highlight';
 import { parseAccent } from './presentation';
 import { parseToIR } from './parser';
 import { sequenceToSvg } from './sequenceSvg';
@@ -39,9 +39,9 @@ export interface SvgOptions {
   /** Brand color for the `presentation` look: hex, `rgb()` or a basic color
    *  name. Default: what the source asks for, else navy. */
   accent?: string;
-  /** Label of what to highlight in the `presentation` look, or `none`. Default: what the source
-   *  asks for, else the largest. */
-  highlight?: string;
+  /** What to highlight: a label, a path (`A --> B`) or several of them, or `none`. Default: what the source
+   *  asks for, else the largest bar or slice in the `presentation` look. */
+  highlight?: Highlight;
   /** Outer canvas padding around the drawing. */
   padding?: number;
 }
@@ -110,11 +110,13 @@ export function highlightLabels(ir: DiagramIR): string[] {
   return ir.type === 'xychart' ? xyChartLabels(ir) : itemLabels(ir);
 }
 
-/** Why nothing gets highlighted, if that is so. */
-function highlightProblem(ir: DiagramIR, wanted: string): string | undefined {
-  const found = ir.type === 'xychart' ? findLabel(xyChartLabels(ir), wanted).length > 0 : canHighlight(ir, wanted);
-  if (found || wanted.trim().toLowerCase() === 'none') return undefined;
-  return `Highlight "${wanted}" does not name anything that can be highlighted here`;
+/** What in `highlight` names nothing in this diagram, as messages. The rest
+ *  is highlighted all the same. */
+export function highlightProblems(ir: DiagramIR, highlight: Highlight): string[] {
+  const wanted = highlightList(highlight) ?? [];
+  if (ir.type !== 'xychart') return resolveHighlight(ir, wanted).problems;
+  const labels = xyChartLabels(ir);
+  return wanted.filter((w) => findLabel(labels, w).length === 0 && !isNone(w)).map((w) => (isPath(w) ? noPaths(w) : notFound(w)));
 }
 
 export type RenderResult =
@@ -135,11 +137,10 @@ export async function renderDiagram(
   const accent = options.accent ?? parsed.accent;
   if (accent !== undefined && !parseAccent(accent)) return { ok: false, error: `Unknown accent color "${accent}"` };
   const highlight = options.highlight ?? parsed.highlight;
-  if (highlight !== undefined && look === 'presentation' && options.format !== 'ascii') {
-    const message = highlightProblem(ir, highlight);
+  if (highlight !== undefined && options.format !== 'ascii') {
     // Options have no line of their own.
     const at = options.highlight === undefined ? source.split(/\r\n?|\n/).findIndex((l) => /\bhighlight["']?\s*:/.test(l)) : 0;
-    if (message) warnings.push({ line: Math.max(0, at) + 1, message });
+    for (const message of highlightProblems(ir, highlight)) warnings.push({ line: Math.max(0, at) + 1, message });
     warnings.sort((a, b) => a.line - b.line);
   }
   try {

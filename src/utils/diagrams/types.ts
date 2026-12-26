@@ -601,7 +601,7 @@ export interface ParseSuccess {
   /** `accent:` from the same places, as a hex color. */
   accent?: string;
   /** `highlight:` from the same places. */
-  highlight?: string;
+  highlight?: string | string[];
 }
 
 export interface ParseFailure {

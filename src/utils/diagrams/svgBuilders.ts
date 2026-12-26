@@ -43,7 +43,7 @@ import type {
 } from './types';
 import { layoutFlowchart, routeFlowchartEdges } from './layout/dagreLayout';
 import { TECHNICAL_SHADES, TECHNICAL_TASKS, applyLook, isRightAngled, type DiagramLook } from './look';
-import { faded, findLabel, focusOn, sectionKey } from './highlight';
+import { emphasize, faded, focusOn, highlightList, resolveHighlight, sectionKey, type Emphasis, type Highlight } from './highlight';
 import { brandFor, brandText, sliceFills, withShadow, type Brand, type Swatch } from './presentation';
 import {
   EDGE_LABEL_FONT_SIZE,
@@ -217,8 +217,9 @@ export interface BuildOptions {
   /** Brand color for the `presentation` look: hex, `rgb()` or a basic color
    *  name. Anything else falls back to navy. */
   accent?: string;
-  /** Label of what to highlight in the `presentation` look, or `none`. Default: the largest. */
-  highlight?: string;
+  /** What to highlight: a label, a path (`A --> B`) or several of them, or
+   *  `none`. Default: the largest bar or slice in the `presentation` look. */
+  highlight?: Highlight;
   /** Edge paths from the layout, in edge order. Without them, edges run
    *  directly between the given node positions. */
   edgeRoutes?: (EdgeRoute | undefined)[];
@@ -292,7 +293,7 @@ export function buildFlowchartSvg(
         width: e.kind === 'thick' ? 2.5 : 1.5,
         start: FLOW_MARKER[e.arrow?.source ?? 'none'],
         end: FLOW_MARKER[e.arrow?.target ?? 'arrow'],
-        faded: !focus.keeps(e.source, e.target),
+        emphasis: focus.line(i, e.source, e.target),
       })),
       common,
     ),
@@ -356,8 +357,7 @@ interface DrawnEdge {
   /** Short texts next to each end (cardinalities). */
   startText?: string;
   endText?: string;
-  /** Steps back because something else is highlighted. */
-  faded?: boolean;
+  emphasis?: Emphasis;
 }
 
 /** Text beside the line, just clear of the marker at that end. */
@@ -392,10 +392,12 @@ function roundCorners(points: Point[], radius: number): string | null {
 function drawEdges(edges: DrawnEdge[], common: PaletteCommon): string {
   const lines: string[] = [];
   const labels: string[] = [];
-  // Faded ones first, so that they never cross over the others.
-  for (const e of [...edges.filter((e) => e.faded), ...edges.filter((e) => !e.faded)]) {
+  // Faded ones first and paths last, so that nothing crosses over those.
+  const rank = (e: DrawnEdge) => (e.emphasis === 'faded' ? 0 : e.emphasis === 'onpath' ? 2 : 1);
+  for (const e of [...edges].sort((a, b) => rank(a) - rank(b))) {
     if (!e.route) continue;
-    const wrap = (markup: string) => (e.faded ? faded(markup) : markup);
+    const wrap = (markup: string) => emphasize(markup, e.emphasis);
+    const ink = e.emphasis && e.emphasis !== 'faded' ? common.text : common.edgeLabel;
     const { points, label: at } = e.route;
     const d = (common.edgeRadius && roundCorners(points, common.edgeRadius)) || e.route.d;
     const dash = e.dash ? ` stroke-dasharray="${e.dash}"` : '';
@@ -410,7 +412,7 @@ function drawEdges(edges: DrawnEdge[], common: PaletteCommon): string {
     const y = at.y - ((text.length - 1) * EDGE_LABEL_LINE_HEIGHT) / 2 + 4;
     labels.push(wrap(
       `<rect x="${at.x - width / 2}" y="${at.y - height / 2}" width="${width}" height="${height}" fill="${common.edgeLabelBg}" rx="3"/>` +
-        `<text x="${at.x}" y="${y}" text-anchor="middle" font-size="${EDGE_LABEL_FONT_SIZE}" font-weight="500" fill="${common.edgeLabel}">${text.length === 1 ? escXml(text[0]) : tspans(text, at.x, EDGE_LABEL_LINE_HEIGHT)}</text>`,
+        `<text x="${at.x}" y="${y}" text-anchor="middle" font-size="${EDGE_LABEL_FONT_SIZE}" font-weight="500" fill="${ink}">${text.length === 1 ? escXml(text[0]) : tspans(text, at.x, EDGE_LABEL_LINE_HEIGHT)}</text>`,
     ));
   }
   return lines.join('') + labels.join('');
@@ -620,7 +622,7 @@ export function buildStateSvg(
     );
   }
 
-  parts.push(drawEdges(ir.transitions.map((t, i) => ({ route: routes[i], label: t.label, end: 'arr', faded: !focus.keeps(t.source, t.target) })), common));
+  parts.push(drawEdges(ir.transitions.map((t, i) => ({ route: routes[i], label: t.label, end: 'arr', emphasis: focus.line(i, t.source, t.target) })), common));
 
   // Non-composite states
   for (const s of ir.states) {
@@ -758,7 +760,7 @@ export function buildClassSvg(
           end: flipped ? tail : head,
           startText: flipped ? rel.targetCardinality : rel.sourceCardinality,
           endText: flipped ? rel.sourceCardinality : rel.targetCardinality,
-          faded: !focus.keeps(rel.source, rel.target),
+          emphasis: focus.line(i, rel.source, rel.target),
         };
       }),
       common,
@@ -917,7 +919,7 @@ export function buildErSvg(
         dash: rel.identifying ? undefined : '5 4',
         start: rel.cardinality && ER_MARKER[rel.cardinality.from],
         end: rel.cardinality ? ER_MARKER[rel.cardinality.to] : 'arr',
-        faded: !focus.keeps(rel.fromTable, rel.toTable),
+        emphasis: focus.line(i, rel.fromTable, rel.toTable),
       })),
       common,
     ),
@@ -946,13 +948,14 @@ export function buildErSvg(
     const c1x = goRight ? fx + cp : fx - cp;
     const c2x = goRight ? tx - cp : tx + cp;
     const d = options.look === 'technical' ? `H ${(fx + tx) / 2} V ${ty} H ${tx}` : `C ${c1x} ${fy}, ${c2x} ${ty}, ${tx} ${ty}`;
-    parts.push(focus.show(`<path d="M ${fx} ${fy} ${d}" stroke="${common.edgeColor}" stroke-width="${1.4 * (common.edgeScale ?? 1)}" fill="none" stroke-dasharray="5 4" marker-end="url(#arr)"/>`, rel.fromTable, rel.toTable));
+    const emphasis = focus.line(i, rel.fromTable, rel.toTable);
+    parts.push(emphasize(`<path d="M ${fx} ${fy} ${d}" stroke="${common.edgeColor}" stroke-width="${1.4 * (common.edgeScale ?? 1)}" fill="none" stroke-dasharray="5 4" marker-end="url(#arr)"/>`, emphasis));
     const lx = (fx + tx) / 2;
     const ly = (fy + ty) / 2 - 5;
     const labelText = fromColIdx >= 0 ? 'FK' : rel.fromCol;
     const labelLines = splitOnBr(labelText);
     const labelY = ly - (labelLines.length - 1) * 5;
-    parts.push(focus.show(`<text x="${lx}" y="${labelY}" font-size="9" font-style="italic" fill="${common.subtle}" text-anchor="middle">${tspans(labelLines, lx, 10)}</text>`, rel.fromTable, rel.toTable));
+    parts.push(emphasize(`<text x="${lx}" y="${labelY}" font-size="9" font-style="italic" fill="${common.subtle}" text-anchor="middle">${tspans(labelLines, lx, 10)}</text>`, emphasis));
   }
 
   // Tables
@@ -1398,13 +1401,23 @@ export function buildPieSvg(ir: PieChartIR, options: BuildOptions = {}): string 
 
   // Slices
   const technical = options.look === 'technical';
-  const chosen = options.highlight === undefined ? undefined : findLabel(ir.slices.map((s) => s.label), options.highlight);
+  const focus = focusOn(ir, options);
+  const wanted = highlightList(options.highlight);
+  const picked = wanted && resolveHighlight(ir, wanted).items;
+  const chosen = picked && ir.slices.flatMap((s, i) => (picked.has(s) ? [i] : []));
+  // Brand colors mark the slice by its fill; in others, the rest fades.
+  const step = (slice: PieChartIR['slices'][number], first: number) => {
+    if (!brand && !focus.keeps(slice)) parts.push(faded(parts.splice(first).join('')));
+  };
   const shades = brand ? sliceFills(ir.slices.map((s) => s.value), brand, options.dark ?? false, chosen) : technical ? TECHNICAL_SHADES : PIE_PALETTE;
+  // A light gray slice would look faded itself.
+  const fillOf = (i: number) => (technical && chosen?.includes(i) ? (options.dark ? '#e5e5e5' : '#404040') : shades[i % shades.length]);
   let startAngle = -Math.PI / 2;
   ir.slices.forEach((slice, i) => {
+    const first = parts.length;
     const fraction = slice.value / total;
     const endAngle = startAngle + fraction * Math.PI * 2;
-    const fill = shades[i % shades.length];
+    const fill = fillOf(i);
     if (fraction >= 0.999) {
       parts.push(`<circle cx="${cx}" cy="${cy}" r="${radius}" fill="${fill}" stroke="${common.canvasBg}" stroke-width="2"/>`);
     } else {
@@ -1426,6 +1439,7 @@ export function buildPieSvg(ir: PieChartIR, options: BuildOptions = {}): string 
         `<text x="${lx}" y="${ly + 4}" text-anchor="middle" font-size="12" font-weight="600" fill="${brand ? brandText(fill) : technical ? readableOn(fill) : '#ffffff'}">${(fraction * 100).toFixed(1)}%</text>`
       );
     }
+    step(slice, first);
     startAngle = endAngle;
   });
 
@@ -1433,11 +1447,13 @@ export function buildPieSvg(ir: PieChartIR, options: BuildOptions = {}): string 
   const legendX = cx + radius + 24;
   let legendY = padding + titleH + 16;
   ir.slices.forEach((slice, i) => {
-    const fill = shades[i % shades.length];
+    const fill = fillOf(i);
     const pct = ((slice.value / total) * 100).toFixed(1);
+    const first = parts.length;
     parts.push(`<rect x="${legendX}" y="${legendY - 10}" width="14" height="14" rx="2" fill="${fill}"/>`);
     parts.push(`<text x="${legendX + 22}" y="${legendY + 1}" font-size="12" fill="${common.text}">${escXml(slice.label)}</text>`);
     parts.push(`<text x="${legendX + 22}" y="${legendY + 16}" font-size="10" fill="${common.subtle}">${slice.value} · ${pct}%</text>`);
+    step(slice, first);
     legendY += 32;
   });
 
@@ -1684,7 +1700,7 @@ export function buildArchitectureSvg(ir: ArchitectureIR, options: BuildOptions =
           label: e.label,
           start: flipped[i] ? atTarget : atSource,
           end: flipped[i] ? atSource : atTarget,
-          faded: !focus.keeps(e.source, e.target),
+          emphasis: focus.line(i, e.source, e.target),
         };
       }),
       common,
@@ -1846,7 +1862,7 @@ export function buildC4Svg(ir: C4IR, options: BuildOptions = {}): string {
     );
   }
 
-  parts.push(drawEdges(flow.edges.map((e, i) => ({ route: edgeRoutes[i], label: e.label, end: 'arr', faded: !focus.keeps(e.source, e.target) })), common));
+  parts.push(drawEdges(flow.edges.map((e, i) => ({ route: edgeRoutes[i], label: e.label, end: 'arr', emphasis: focus.line(i, e.source, e.target) })), common));
 
   // Elements (non-boundaries)
   for (const el of nonBoundary) {

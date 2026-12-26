@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useMemo,
   useState,
   lazy,
   Suspense,
@@ -39,9 +40,9 @@ interface DiagramRendererProps {
   /** Brand color for the `presentation` look: hex, `rgb()` or a basic color
    *  name. Default: what the source asks for, else navy. */
   accent?: string;
-  /** Label of what to highlight in the `presentation` look, or `none`. Default: what the source
+  /** What to highlight: a label, a path (`A --> B`) or several of them, or `none`. Default: what the source
    *  asks for, else the largest. */
-  highlight?: string;
+  highlight?: string | string[];
   /** Ref to populate with a RendererHandle so the export toolbar can grab the SVG. */
   handleRef?: RefObject<RendererHandle | null>;
   /** Optional `onError` for parse / render failures. */
@@ -71,6 +72,10 @@ export default function DiagramRenderer({ source, dark, look, accent, highlight,
     };
   }, [source, onError]);
 
+  // A list written in JSX is a new one on every render; don't redraw for that.
+  const highlightKey = JSON.stringify(highlight);
+  const chosen = useMemo<typeof highlight>(() => highlightKey && JSON.parse(highlightKey), [highlightKey]);
+
   if (!parsed) {
     return <div className="my-4 text-slate-400 text-xs italic">Parsing diagram…</div>;
   }
@@ -96,7 +101,7 @@ export default function DiagramRenderer({ source, dark, look, accent, highlight,
   const Component = lazyRenderer;
   return (
     <Suspense fallback={<div className="my-4 text-slate-400 text-xs italic">Loading renderer…</div>}>
-      <Component ir={ir} dark={dark} look={look ?? parsed.look} accent={accent ?? parsed.accent} highlight={highlight ?? parsed.highlight} handleRef={handleRef} />
+      <Component ir={ir} dark={dark} look={look ?? parsed.look} accent={accent ?? parsed.accent} highlight={chosen ?? parsed.highlight} handleRef={handleRef} />
     </Suspense>
   );
 }

@@ -36,7 +36,7 @@ which lines it could not read, so you can fix them before anyone sees the result
 | `--look technical` | Grayscale with right-angled lines, see below |
 | `--look presentation` | Solid brand colors for slides, see below |
 | `--accent "#0b6e4f"` | Brand color for `presentation` |
-| `--highlight "Won"` | What to stress in `presentation`, by label; the rest fades. Or `none` |
+| `--highlight "Ship"` | What to stress, by label or as a path `"A --> B --> C"`; the rest fades. Repeatable |
 | `--strict` | Writes nothing if there are warnings |
 | `-` as the file | Reads stdin |
 
@@ -63,9 +63,23 @@ config:
 
 For `presentation`, `accent: "#0b6e4f"` goes next to `look`. By default
 it highlights the largest bar of a single series or the largest pie slice. If
-the user wants to make another point, name that label with `highlight: Won`. In
-any other diagram, name a node, participant, task, branch or section to fade
-everything else. Name one thing only.
+the user wants to make another point, name that label with `highlight: Won`, or
+turn it off with `highlight: none`.
+
+In every look, `highlight` fades all but what it names: a node, participant,
+task, branch or section. For critical paths in a flowchart, state, class, ER,
+architecture or C4 diagram, list them:
+
+```yaml
+---
+config:
+  highlight:
+    - Order --> Pay --> Ship
+    - Order --> Reserve --> Ship
+---
+```
+
+Highlight only what the user wants to stress; if most of it is, nothing is.
 
 Looks change SVG only, not text output.
 

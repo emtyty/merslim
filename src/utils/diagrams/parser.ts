@@ -96,7 +96,7 @@ export async function detectDiagramType(source: string): Promise<RecognizedDiagr
 
 /** Blank out the BOM, `--- frontmatter ---` and `%%{init}%%` blocks. Lines are
  *  emptied rather than removed so warnings keep their line numbers. */
-function blankPreamble(source: string, warn: Warn = noWarn): { text: string; title?: string; look?: DiagramLook; accent?: string; highlight?: string } {
+function blankPreamble(source: string, warn: Warn = noWarn): { text: string; title?: string; look?: DiagramLook; accent?: string; highlight?: string | string[] } {
   let text = source.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
   const blank = (part: string) => part.replace(/[^\n]+/g, '');
   let title: string | undefined;
@@ -108,7 +108,7 @@ function blankPreamble(source: string, warn: Warn = noWarn): { text: string; tit
   };
 
   let accent: string | undefined;
-  let highlight: string | undefined;
+  let highlight: string | string[] | undefined;
   const readAccent = (color: string, line: number) => {
     const known = parseAccent(color);
     if (known) accent = known;
@@ -129,8 +129,8 @@ function blankPreamble(source: string, warn: Warn = noWarn): { text: string; tit
         // An unquoted `#` starts a comment in YAML, but the intent is clear.
         const a = lines[i].match(/^\s+accent:\s*(?:"([^"]*)"|'([^']*)'|(\S.*))/);
         if (a) readAccent((a[1] ?? a[2] ?? a[3]).trim(), i);
-        const h = lines[i].match(/^\s+highlight:\s*(?:"([^"]*)"|'([^']*)'|(\S.*))/);
-        if (h) highlight = (h[1] ?? h[2] ?? h[3].replace(/\s#.*$/, '')).trim() || undefined;
+        const h = lines[i].match(/^\s+highlight:(?=\s|$)(.*)/);
+        if (h) highlight = readHighlight(h[1], lines.slice(i + 1, close));
         lines[i] = '';
       }
       text = lines.join('\n');
@@ -148,8 +148,11 @@ function blankPreamble(source: string, warn: Warn = noWarn): { text: string; tit
       if (l) readLook(l[1], line);
       const a = part.match(/["']?\baccent["']?\s*:\s*["']([^"'\n]*)/);
       if (a) readAccent(a[1].trim(), line);
-      const h = part.match(/["']?\bhighlight["']?\s*:\s*(?:"([^"\n]*)"|'([^'\n]*)'|([\d.-]+))/);
-      if (h) highlight = (h[1] ?? h[2] ?? h[3]).trim() || undefined;
+      const h = part.match(/\bhighlight["']?\s*:\s*(?:"([^"\n]*)"|'([^'\n]*)'|([\d.-]+)|\[)/);
+      if (h) {
+        const value = h[1] ?? h[2] ?? h[3];
+        highlight = value === undefined ? listItems(part.slice(h.index! + h[0].length)) : value.trim() || undefined;
+      }
       return blank(part);
     }) + text.slice(end);
   }
@@ -157,6 +160,35 @@ function blankPreamble(source: string, warn: Warn = noWarn): { text: string; tit
   // is kept: it carries the levels of a mindmap.
   text = text.replace(/(?<=\S)[^\S\n]{9,}/g, ' ');
   return { text, title, look, accent, highlight };
+}
+
+/** Entries of a `[a, "b"]` list, from past its opening bracket. */
+function listItems(text: string): string[] | undefined {
+  const items: string[] = [];
+  for (const m of text.matchAll(/"([^"]*)"|'([^']*)'|\]|[^\s,\]"'][^,\]\n]*/g)) {
+    if (m[0] === ']') break;
+    items.push((m[1] ?? m[2] ?? m[0]).trim());
+  }
+  return items.length > 0 ? items : undefined;
+}
+
+/** A YAML value: one text, or a list in either notation. `below` are the lines after it. */
+function readHighlight(value: string, below: string[]): string | string[] | undefined {
+  const scalar = (text: string) => {
+    const quoted = text.trim().match(/^(?:"([^"]*)"|'([^']*)')/);
+    return (quoted ? quoted[1] ?? quoted[2] : text.replace(/(?:^|\s)#.*$/, '')).trim();
+  };
+  if (value.trim().startsWith('[')) return listItems([value.trim().slice(1), ...below].join('\n'));
+  const one = scalar(value);
+  if (one) return one;
+  const items: string[] = [];
+  for (const line of below) {
+    const item = line.match(/^\s*-\s(.*)/);
+    if (item) items.push(scalar(item[1]));
+    else if (line.trim() && !line.trim().startsWith('#')) break;
+  }
+  const named = items.filter(Boolean);
+  return named.length > 0 ? named : undefined;
 }
 
 function warnSetting(warn: Warn, line: number, name: string, value = ''): void {

@@ -3,6 +3,7 @@ import { highlightLabels, renderDiagram } from '../src/utils/diagrams/convenienc
 import { layoutFlowchart } from '../src/utils/diagrams/layout/dagreLayout';
 import { flowchartNodeSize } from '../src/utils/diagrams/layout/flowchartGeometry';
 import { parseFlowchart, parseToIR } from '../src/utils/diagrams/parser';
+import { DIAGRAM_LOOKS } from '../src/utils/diagrams/look';
 import { DEFAULT_ACCENT, brandFor, sliceFills } from '../src/utils/diagrams/presentation';
 import type { DiagramLook } from '../src/utils/diagrams/types';
 import { COMPAT_CORPUS } from './compatCorpus';
@@ -208,6 +209,108 @@ describe('presentation look', () => {
       expect((await render(flow, 'Nine')).warnings).toHaveLength(1);
       expect((await render('xychart-beta\nx-axis [a, b]\nline [1, 2]', 'a')).warnings).toHaveLength(1);
     });
+  });
+
+  describe('highlighting several things, in every look', () => {
+    const order = 'flowchart LR\nO[Order] --> P[Pay] --> S[Ship]\nO --> R[Reserve] --> S\nP --> X[Refund]\nS --> X\nO --> S';
+    const show = async (source: string, highlight?: string | string[], look: DiagramLook = 'default', dark = false) => {
+      const r = await renderDiagram(source, { look, highlight, dark });
+      if (!r.ok) throw new Error(r.error);
+      return r;
+    };
+    /** Number of lines by width: those of a path are thicker. */
+    const lines = (svg: string) => {
+      const widths = [...svg.matchAll(/<path [^>]*stroke-width="([\d.]+)"[^>]*marker-end/g)].map((m) => Number(m[1]));
+      return { onPath: widths.filter((w) => w > 1.5).length, all: widths.length };
+    };
+    const messages = async (...args: Parameters<typeof show>) => (await show(...args)).warnings.map((w) => w.message);
+
+    it('follows two paths, and only their lines', async () => {
+      const { output, warnings } = await show(order, ['Order --> Pay --> Ship', 'Order --> Reserve --> Ship']);
+      expect(warnings).toEqual([]);
+      expect(lines(output)).toEqual({ onPath: 4, all: 7 });
+      expect([...output.matchAll(/marker-end="url\(#(.*?)\)"/g)].map((m) => m[1]).sort()).toEqual(['arr-faded', 'arr-faded', 'arr-faded', ...Array(4).fill('arr-strong')]);
+    });
+
+    it('fills in the steps left out, by the shortest way', async () => {
+      const chain = 'flowchart LR\nA --> B --> C --> D\nA --> E --> F --> G --> D';
+      expect(lines((await show(chain, 'A --> D')).output).onPath).toBe(3);
+      expect(lines((await show(chain, 'A --> F --> D')).output).onPath).toBe(4);
+      expect(lines((await show(chain, 'D → A')).output).onPath).toBe(3); // against the arrows
+    });
+
+    it('follows loops, parallel lines and cycles', async () => {
+      expect(lines((await show('flowchart LR\nA --> A\nA --> B', 'A --> A')).output).onPath).toBe(1);
+      expect(lines((await show('flowchart LR\nA -- x --> B\nA -- y --> B\nB --> A', 'A --> B')).output).onPath).toBe(2);
+      expect(await messages('flowchart LR\nA --> B --> A\nC --> D', 'A --> D')).toEqual(['Highlight "A --> D": nothing connects "A" to "D"']);
+    });
+
+    it('says which entry is wrong, and applies the others', async () => {
+      expect(await messages(order, ['Order --> Nope', 'Wno', 'Pay'])).toEqual(['Highlight "Order --> Nope": there is no "Nope" here', 'Highlight "Wno" does not name anything that can be highlighted here']);
+      expect((await show(order, ['Wno', 'Pay'])).output).toBe((await show(order, 'Pay')).output);
+      expect((await show(order, 'Wno')).output).toBe((await show(order)).output);
+      expect(await messages('pie\n"a": 1\n"b": 2', 'a --> b')).toEqual(['Highlight "a --> b" is a path, which this diagram type does not support']);
+      expect(await messages('xychart-beta\nx-axis [a, b]\nbar [1, 2]', 'a --> b')).toHaveLength(1);
+    });
+
+    it('prefers a label that looks like a path', async () => {
+      const { output, warnings } = await show('flowchart LR\nA["x -> y"] --> B', 'x -> y');
+      expect(warnings).toEqual([]);
+      expect(output).toContain('arr-strong');
+    });
+
+    it.each([
+      ['a list', '---\nconfig:\n  highlight:\n    # both\n    - Order --> Pay --> Ship\n    - "Order --> Reserve --> Ship" # slow\n---\n'],
+      ['brackets', '---\nconfig:\n  highlight: [Order --> Pay --> Ship, "Order --> Reserve --> Ship"]\n---\n'],
+      ['brackets over lines', '---\nconfig:\n  highlight: [\n    Order --> Pay --> Ship,\n    Order --> Reserve --> Ship\n  ]\n  look: default\n---\n'],
+      ['an init block', '%%{init: {"highlight": ["Order --> Pay --> Ship", "Order --> Reserve --> Ship"], "look": "default"}}%%\n'],
+    ])('reads several from %s', async (_name, head) => {
+      const { output, warnings } = await show(head + order);
+      expect(warnings).toEqual([]);
+      expect(output).toBe((await show(order, ['Order --> Pay --> Ship', 'Order --> Reserve --> Ship'])).output);
+    });
+
+    it('fades other slices, bars and series', async () => {
+      const count = async (source: string, highlight: string | string[]) => {
+        const colors = (svg: string) => [...svg.matchAll(/<(?:path|rect)[^>]* fill="(#\w+)"/g)].map((m) => m[1]);
+        const [a, b] = [colors((await show(source)).output), colors((await show(source, highlight)).output)];
+        return b.filter((c, i) => c !== a[i]).length;
+      };
+      const pie = 'pie\n"a": 1\n"b": 2\n"c": 3';
+      expect(await count(pie, 'a')).toBe(4); // slice and legend, twice
+      expect(await count(pie, ['a', 'b'])).toBe(2);
+      const bars = 'xychart-beta\nx-axis [x, y, z]\nbar [1, 2, 3]';
+      expect(await count(bars, 'y')).toBe(2);
+      expect(await count(bars, ['y', 'z'])).toBe(1);
+    });
+
+    it('makes a light slice dark in the technical look', async () => {
+      expect((await show('pie\n"a": 5\n"b": 2', 'b', 'technical')).output.split('fill="#404040"')).toHaveLength(3);
+    });
+
+    it('marks several slices in the presentation look', async () => {
+      const amber = brandFor(undefined, false).highlight.fill;
+      const { output } = await show('pie\n"a": 1\n"b": 2\n"c": 3', ['a', 'b'], 'presentation');
+      expect(output.split(`fill="${amber}"`)).toHaveLength(5);
+    });
+
+    it.each(DIAGRAM_LOOKS.flatMap((look) => [false, true].map((dark) => [look, dark] as const)))('works on every diagram: %s, dark %s', async (look, dark) => {
+      for (const { source } of COMPAT_CORPUS) {
+        const parsed = await parseToIR(source);
+        if (!parsed.ok) throw new Error(parsed.error);
+        const wanted = highlightLabels(parsed.ir).slice(0, 2);
+        const [plain, r] = [await show(source, undefined, look, dark), await show(source, wanted, look, dark)];
+        expect(r.warnings).toEqual(plain.warnings);
+        expect(r.output).not.toMatch(/class="(?:faded|strong|onpath)"|NaN/);
+        const doc = parse(r.output);
+        expect(doc.querySelector('parsererror')).toBeNull();
+        expect(texts(r.output).sort()).toEqual(texts(plain.output).sort());
+        for (const [, id] of r.output.matchAll(/url\(#([^)]*)\)/g)) expect(doc.querySelectorAll(`[id="${id}"]`)).toHaveLength(1);
+        if (look === 'technical') {
+          for (const [, c] of r.output.matchAll(/(?:fill|stroke)="#(\w{6})"/g)) expect([c.slice(0, 2), c.slice(2, 4)]).toEqual([c.slice(2, 4), c.slice(4)]);
+        }
+      }
+    }, 60000);
   });
 
   describe('highlighting in any diagram', () => {

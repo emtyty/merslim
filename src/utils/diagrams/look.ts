@@ -2,6 +2,8 @@
 // it for free. Edge routing, chart shades and the brand colors of
 // `presentation` are decided earlier, in the builders.
 
+import type { Emphasis } from './highlight';
+
 /**
  * - `default`: soft colors, rounded corners, curved edges.
  * - `sketch`: hand-drawn lines and lettering, for drafts.
@@ -24,43 +26,52 @@ export function parseLook(name: string): DiagramLook | undefined {
 }
 
 export function applyLook(svg: string, look: DiagramLook = 'default'): string {
-  if (look === 'default') return svg;
+  if (look === 'default' && !/<g class="(?:faded|strong|onpath)">/.test(svg)) return svg;
   const canvas = parseColor(svg.match(/<rect\b[^>]*\bfill="([^"]*)"/)?.[1] ?? '');
   const dark = canvas !== null && luminance(canvas) < 0.5;
-  const restyle = { sketch: sketchTag, technical: technicalTag, presentation: presentationTag }[look];
+  const restyle = { default: () => null, sketch: sketchTag, technical: technicalTag, presentation: presentationTag }[look];
   let inDefs = false;
-  // Depth inside a faded group, counting the groups within it.
-  let faded = 0;
+  // The emphasis in force in each open group.
+  const groups: (Emphasis | undefined)[] = [];
+  const emphasized = emphasis(look, canvas ?? LIGHT_CANVAS, dark);
   // Builders escape `<` and `>` in text and attributes, so tags are safe to match.
-  const styled = svg.replace(/<(\/?)([a-zA-Z]+)([^<>]*?)(\/?)>/g, (tag, closing: string, name: string, rest: string, selfClosed: string) => {
+  const styled = svg.replace(TAG, (tag, closing: string, name: string, rest: string, selfClosed: string) => {
     if (name === 'defs') inDefs = !closing;
     if (closing) {
-      if (name === 'g' && faded > 0) faded--;
+      if (name === 'g') groups.pop();
       return tag;
     }
     const attrs = readAttrs(rest);
     if (name === 'g') {
-      const opens = attrs.get('class') === 'faded';
-      if (opens || faded > 0) faded++;
-      return opens ? '<g>' : tag;
+      const own = EMPHASES.find((e) => e === attrs.get('class'));
+      if (!selfClosed) groups.push(own ?? groups[groups.length - 1]);
+      return own ? '<g>' : tag;
     }
     // The colored edge of a flowchart box follows its outline exactly; the
     // other looks change that outline.
-    if (attrs.get('class') === 'accent') return '';
-    return restyle(name, attrs, { dark, inDefs, faded: faded > 0, selfClosed: selfClosed !== '' }) ?? tag;
+    if (look !== 'default' && attrs.get('class') === 'accent') return '';
+    const group = groups[groups.length - 1];
+    const drawn = restyle(name, attrs, { dark, inDefs, faded: group === 'faded', selfClosed: selfClosed !== '' }) ?? tag;
+    // Last, on the colors of the look. It may have drawn a shape in two parts.
+    return group ? drawn.replace(TAG, (_, __, n: string, r: string, s: string) => writeTag(n, emphasized.tag(n, readAttrs(r), group), s !== '')) : drawn;
   });
-  if (!styled.includes('-faded)')) return styled;
-  // Faded lines need arrowheads in their own color.
+  const recolored = (['faded', 'strong'] as const).filter((e) => styled.includes(`-${e})`));
+  if (recolored.length === 0) return styled;
+  // Recolored lines need arrowheads in their own color.
   return styled.replace(/<defs>(.*?)<\/defs>/s, (_, defs: string) => {
-    const copy = defs
-      .replace(/(\s(?:fill|stroke)=")([^"]*)"/g, (all, key: string, color: string) => {
-        const c = parseColor(color);
-        return c ? `${key}${formatColor(fade(c, dark))}"` : all;
-      })
-      .replace(/<marker id="([^"]*)"/g, '<marker id="$1-faded"');
-    return `<defs>${defs}${copy}</defs>`;
+    const copies = recolored.map((e) =>
+      defs
+        .replace(/(\s(?:fill|stroke)=")([^"]*)"/g, (all, key: string, color: string) => {
+          const c = parseColor(color);
+          return c ? `${key}${formatColor(emphasized.line(c, e))}"` : all;
+        })
+        .replace(/<marker id="([^"]*)"/g, `<marker id="$1-${e}"`),
+    );
+    return `<defs>${defs}${copies.join('')}</defs>`;
   });
 }
+
+const TAG = /<(\/?)([a-zA-Z]+)([^<>]*?)(\/?)>/g;
 
 interface TagContext {
   dark: boolean;
@@ -146,6 +157,49 @@ function mapColor(attrs: Attrs, key: string, fn: (c: Rgba) => Rgba): void {
   if (color) attrs.set(key, formatColor(fn(color)));
 }
 
+// ── Highlighting ─────────────────────────────────────────────────────────
+
+const EMPHASES: Emphasis[] = ['faded', 'strong', 'onpath'];
+
+/** Redraws the parts that step back or stand out, on top of a look. */
+function emphasis(look: DiagramLook, canvas: Rgba, dark: boolean) {
+  const presentation = look === 'presentation';
+  const paper = look === 'technical' ? gray(canvas) : canvas;
+  const fade = (c: Rgba, by: number): Rgba => {
+    const [r, g, b] = mix(c, paper, by);
+    return [r, g, b, c[3]];
+  };
+  // Thin outlines are all that is left of an unfilled shape, so they fade less.
+  const line = (c: Rgba, e: 'faded' | 'strong') => (e === 'faded' ? fade(c, presentation ? 0.65 : 0.5) : strengthen(c, dark, 0.6));
+  const text = look === 'technical' ? (dark ? '#a3a3a3' : '#525252') : dark ? '#94a3b8' : '#475569';
+
+  const tag = (name: string, attrs: Attrs, e: Emphasis): Attrs => {
+    if (name === 'text' || name === 'tspan') {
+      // Stays readable, on faded shapes as well as on the canvas.
+      if (e === 'faded' && attrs.has('fill')) attrs.set('fill', text);
+      return attrs;
+    }
+    if (e !== 'faded') {
+      // Not the separators within a shape, nor gaps in the canvas color.
+      const width = Number(attrs.get('stroke-width'));
+      const stroke = parseColor(attrs.get('stroke') ?? '');
+      if (!width || !stroke || contrast(stroke, paper) < 1.1) return attrs;
+      attrs.set('stroke-width', String(Math.round(Math.max(2, width * 1.6) * 100) / 100));
+      // In the brand color, a line is dark enough.
+      if (presentation) return attrs;
+    }
+    const as = e === 'faded' ? 'faded' : 'strong';
+    if (as === 'faded') mapColor(attrs, 'fill', (c) => fade(c, 0.65));
+    mapColor(attrs, 'stroke', (c) => line(c, as));
+    for (const key of ['marker-start', 'marker-end']) {
+      const id = attrs.get(key)?.match(/^url\((#.*)\)$/)?.[1];
+      if (id) attrs.set(key, `url(${id}-${as})`);
+    }
+    return attrs;
+  };
+  return { line, tag };
+}
+
 // ── Presentation ─────────────────────────────────────────────────────────
 
 export const LIGHT_CANVAS: Rgba = [255, 255, 255, 1];
@@ -155,28 +209,9 @@ export function mix(a: Rgba, b: Rgba, t: number): Rgba {
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, 1];
 }
 
-/** A color stepping back behind the highlighted ones. */
-export function fade(c: Rgba, dark: boolean): Rgba {
-  const [r, g, b] = mix(c, dark ? DARK_CANVAS : LIGHT_CANVAS, 0.65);
-  return [r, g, b, c[3]];
-}
-
-/** Colors come from the palette; only titles and faded parts are left. */
-function presentationTag(name: string, attrs: Attrs, { dark, faded, selfClosed }: TagContext): string | null {
-  if (faded) {
-    // Text stays readable, on faded shapes as well as on the canvas.
-    if (name === 'text' || name === 'tspan') {
-      if (attrs.has('fill')) attrs.set('fill', dark ? '#94a3b8' : '#475569');
-    } else {
-      for (const key of ['fill', 'stroke']) mapColor(attrs, key, (c) => fade(c, dark));
-      for (const key of ['marker-start', 'marker-end']) {
-        const id = attrs.get(key)?.match(/^url\((#.*)\)$/)?.[1];
-        if (id) attrs.set(key, `url(${id}-faded)`);
-      }
-    }
-    return writeTag(name, attrs, selfClosed);
-  }
-  if (name !== 'text' || Number(attrs.get('font-size')) < 15) return null;
+/** Colors come from the palette; only titles are left. */
+function presentationTag(name: string, attrs: Attrs, { faded, selfClosed }: TagContext): string | null {
+  if (faded || name !== 'text' || Number(attrs.get('font-size')) < 15) return null;
   attrs.set('font-weight', '700');
   return writeTag(name, attrs, selfClosed);
 }
