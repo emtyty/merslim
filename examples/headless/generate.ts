@@ -97,6 +97,16 @@ const SAMPLES: { name: string; source: string }[] = [
       Campaign C: [0.7, 0.3]`,
   },
   {
+    name: 'xychart',
+    source: `xychart-beta
+      title "Revenue and target"
+      x-axis [Jan, Feb, Mar, Apr, May, Jun]
+      y-axis "EUR (k)"
+      bar "Online" [42, 48, 61, 58, 72, 85]
+      bar "Stores" [55, 51, 49, 52, 47, 44]
+      line "Target" [50, 52, 55, 58, 62, 66]`,
+  },
+  {
     name: 'journey',
     source: `journey
       title My morning

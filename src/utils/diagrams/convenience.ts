@@ -25,6 +25,7 @@ import {
   palette,
   stateToSvg,
 } from './svgBuilders';
+import { buildXYChartSvg } from './xyChart';
 import type { DiagramIR, DiagramType, FlowchartIR, ParseWarning } from './types';
 
 export { classToSvg, erToSvg, mindmapToSvg, sequenceToSvg, stateToSvg };
@@ -43,7 +44,7 @@ export function flowchartToSvg(ir: FlowchartIR, options: SvgOptions = {}): strin
   return buildFlowchartSvg(ir, nodePositions, { ...options, edgeRoutes });
 }
 
-/** Any IR → SVG string. Covers all 14 diagram types, no DOM needed. */
+/** Any IR → SVG string. Covers every diagram type, no DOM needed. */
 export function svgFromIR(ir: DiagramIR, options: SvgOptions = {}): string {
   switch (ir.type) {
     case 'flowchart':
@@ -66,6 +67,8 @@ export function svgFromIR(ir: DiagramIR, options: SvgOptions = {}): string {
       return buildPieSvg(ir, options);
     case 'quadrant':
       return buildQuadrantSvg(ir, options);
+    case 'xychart':
+      return buildXYChartSvg(ir, options);
     case 'journey':
       return buildJourneySvg(ir, options);
     case 'architecture':

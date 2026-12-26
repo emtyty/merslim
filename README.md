@@ -1,8 +1,8 @@
 # merslim
 
-A **slimmer mermaid** — SVG-first diagram renderer for mermaid-style syntax. 14 native diagram types, zero mermaid runtime dependency. Use it from React, Node, the [command line](#command-line) or [Claude Code](#use-it-from-claude-code).
+A **slimmer mermaid** — SVG-first diagram renderer for mermaid-style syntax. 15 native diagram types, zero mermaid runtime dependency. Use it from React, Node, the [command line](#command-line) or [Claude Code](#use-it-from-claude-code).
 
-![merslim playground — live editing, 14 diagram types, dark mode, and one-click SVG / PNG / ASCII export](https://raw.githubusercontent.com/emtyty/merslim/main/docs/demo.gif)
+![merslim playground — live editing, the diagram types, dark mode, and one-click SVG / PNG / ASCII export](https://raw.githubusercontent.com/emtyty/merslim/main/docs/demo.gif)
 
 <sub>Live editing, the diagram-type gallery, dark mode, and the export toolbar — recorded from [`examples/playground/`](./examples/playground/).</sub>
 
@@ -27,7 +27,7 @@ Mermaid is great, but it's heavy, opaque, and not easy to extend. `merslim` re-i
 
 ## Supported diagram types
 
-`flowchart` · `sequenceDiagram` · `erDiagram` · `classDiagram` · `stateDiagram-v2` · `gantt` · `timeline` · `pie` · `quadrantChart` · `journey` · `mindmap` · `architecture-beta` · `C4Context` (Container / Component / Deployment) · `gitGraph`
+`flowchart` · `sequenceDiagram` · `erDiagram` · `classDiagram` · `stateDiagram-v2` · `gantt` · `timeline` · `pie` · `quadrantChart` · `xychart-beta` (bar and line) · `journey` · `mindmap` · `architecture-beta` · `C4Context` (Container / Component / Deployment) · `gitGraph`
 
 ## Install
 
@@ -128,7 +128,7 @@ mkdir -p .claude/skills && cp -r node_modules/merslim/skills/merslim .claude/ski
 
 ## ASCII output
 
-Every one of the 14 diagram types also renders to plain text using Unicode
+Every one of the 15 diagram types also renders to plain text using Unicode
 box-drawing characters — useful for terminals, CI logs, code review
 comments, plain-text emails, and LLM tool outputs.
 
@@ -161,7 +161,7 @@ Per-type builders are also exported when you only need one:
 `buildFlowchartAscii`, `buildSequenceAscii`, `buildErAscii`,
 `buildClassAscii`, `buildStateAscii`, `buildMindmapAscii`,
 `buildGanttAscii`, `buildJourneyAscii`, `buildPieAscii`,
-`buildTimelineAscii`, `buildQuadrantAscii`, `buildGitGraphAscii`,
+`buildTimelineAscii`, `buildQuadrantAscii`, `buildXYChartAscii`, `buildGitGraphAscii`,
 `buildArchitectureAscii`, `buildC4Ascii`.
 
 ### In the toolbar
@@ -225,7 +225,7 @@ const svg = flowchartToSvg(ir, { dark: false });
 
 ## Selective renderer registration
 
-`bootstrapDiagramRenderers()` is a convenience that registers all 14 native
+`bootstrapDiagramRenderers()` is a convenience that registers all 15 native
 renderers (lazy-loaded, so unused ones stay out of your initial bundle).
 If you only need a subset and want to skip even the lazy chunks, call
 `register()` directly:
@@ -243,7 +243,7 @@ register({
 ```
 
 If you already have an IR and want to skip the source-string parser entirely,
-the 14 renderers are also exported directly and can be mounted as standalone
+the 15 renderers are also exported directly and can be mounted as standalone
 components — `<FlowchartRenderer ir={ir} dark={dark}/>`, `<PieRenderer/>`,
 `<SequenceRenderer/>`, etc.
 
@@ -304,7 +304,7 @@ useEffect(() => watchDarkMode(setDark), []);
 |---|---|
 | `<DiagramRenderer source dark look handleRef onError/>` | Parses a source string, dispatches to the matching renderer, exposes a `RendererHandle` ref. |
 | `<DiagramExportToolbar source asciiSource filenameBase pngScale .../>` | Copy/download toolbar — 4 buttons by default (SVG/PNG copy + download), plus 2 more (ASCII copy + `.txt` download) when `asciiSource` is supplied. |
-| `<FlowchartRenderer/>` `<SequenceRenderer/>` `<ERRenderer/>` `<ClassRenderer/>` `<StateRenderer/>` `<GanttRenderer/>` `<TimelineRenderer/>` `<PieRenderer/>` `<QuadrantRenderer/>` `<JourneyRenderer/>` `<MindmapRenderer/>` `<ArchitectureRenderer/>` `<C4Renderer/>` `<GitGraphRenderer/>` | Direct-mount renderer per diagram type. Same `RendererProps<T>` signature: `{ ir, dark, look, handleRef }`. Use these when you already have an IR. |
+| `<FlowchartRenderer/>` `<SequenceRenderer/>` `<ERRenderer/>` `<ClassRenderer/>` `<StateRenderer/>` `<GanttRenderer/>` `<TimelineRenderer/>` `<PieRenderer/>` `<QuadrantRenderer/>` `<XYChartRenderer/>` `<JourneyRenderer/>` `<MindmapRenderer/>` `<ArchitectureRenderer/>` `<C4Renderer/>` `<GitGraphRenderer/>` | Direct-mount renderer per diagram type. Same `RendererProps<T>` signature: `{ ir, dark, look, handleRef }`. Use these when you already have an IR. |
 
 ### Parser / IR
 
@@ -328,7 +328,7 @@ For any type: `renderDiagram(source, opts)`, `sourceToSvg(source, opts)` and
 `svgFromIR(ir, opts)`.
 
 Plus the chart-shaped diagrams which never need positions:
-`buildPieSvg`, `buildQuadrantSvg`, `buildJourneySvg`, `buildGanttSvg`,
+`buildPieSvg`, `buildQuadrantSvg`, `buildXYChartSvg`, `buildJourneySvg`, `buildGanttSvg`,
 `buildTimelineSvg`, `buildArchitectureSvg`, `buildC4Svg`, `buildGitGraphSvg`.
 
 All builders take a final `{ dark, look, padding }` options object and return a
@@ -339,7 +339,7 @@ self-contained SVG string with `role="img"` and an `aria-label`.
 | Export | Type | Purpose |
 |---|---|---|
 | `sourceToAscii(source)` | `(string) => Promise<string \| null>` | One-call mermaid source → text. `null` only when parsing fails. |
-| `asciiFromIR(ir)` | `(DiagramIR) => string \| null` | Synchronous IR → text dispatch. Covers all 14 diagram types. |
+| `asciiFromIR(ir)` | `(DiagramIR) => string \| null` | Synchronous IR → text dispatch. Covers all 15 diagram types. |
 | `build{Type}Ascii(ir)` | `(IR) => string` | Per-type builder. One per diagram type — same naming as the SVG builders. |
 
 ### Export pipeline
@@ -363,7 +363,7 @@ self-contained SVG string with `role="img"` and an `aria-label`.
 ## Examples
 
 - [`examples/playground/`](./examples/playground/) — Vite + React playground
-  with all 14 diagram types, a live source editor, look picker, dark-mode toggle, and
+  with all 15 diagram types, a live source editor, look picker, dark-mode toggle, and
   the export toolbar (SVG + PNG + ASCII). `npm install && npm run dev` (or
   `npm run build` for a static `dist/` that opens directly from `file://`).
 - [`examples/headless/`](./examples/headless/) — Node script that emits one
@@ -401,7 +401,12 @@ Lines that merslim cannot read are reported in `warnings`, with their line numbe
 | flowchart | `click`, `linkStyle` and edge settings (`e1@{ animate: true }`) are not drawn |
 | class | `namespace { ... }`: the classes are drawn, the frame is not |
 | state | Parallel regions (`--`) are drawn together, without a divider |
+| xychart | Everything under `config.xyChart`, such as `showDataLabel` and chart size |
 | gantt | `excludes`/`todayMarker`/`tickInterval` accepted but not modeled |
+
+XY charts differ from mermaid on purpose in three ways: bars start at zero
+unless `y-axis` sets a range, several `bar` series stand side by side instead of
+on top of each other, and text output always has one row per value.
 
 If you hit a case not listed here, [add it to the corpus as a `known-gap` entry](./test/compatCorpus.ts) — that converts an issue into an executable spec.
 

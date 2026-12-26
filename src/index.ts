@@ -31,6 +31,7 @@ export { default as FlowchartRenderer } from './components/diagrams/FlowchartRen
 export { default as ERRenderer } from './components/diagrams/ERRenderer';
 export { default as PieRenderer } from './components/diagrams/PieRenderer';
 export { default as QuadrantRenderer } from './components/diagrams/QuadrantRenderer';
+export { default as XYChartRenderer } from './components/diagrams/XYChartRenderer';
 export { default as JourneyRenderer } from './components/diagrams/JourneyRenderer';
 export { default as SequenceRenderer } from './components/diagrams/SequenceRenderer';
 export { default as ClassRenderer } from './components/diagrams/ClassRenderer';

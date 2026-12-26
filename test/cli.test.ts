@@ -77,7 +77,7 @@ describe('skill', () => {
 
   it('shows every diagram type', async () => {
     const types = await Promise.all(blocks.map(async (b) => ((r) => r.ok && r.type)(await parseToIR(b))));
-    expect(new Set(types).size).toBe(14);
+    expect(new Set(types).size).toBe(15);
   });
 
   it.each(blocks)('example is drawn without warnings: %s', async (source) => {

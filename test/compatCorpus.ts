@@ -23,7 +23,7 @@ export interface CompatEntry {
   type:
     | 'flowchart' | 'sequence' | 'er' | 'class' | 'state'
     | 'gantt' | 'timeline' | 'pie' | 'quadrant' | 'journey'
-    | 'mindmap' | 'architecture' | 'c4' | 'gitgraph';
+    | 'mindmap' | 'architecture' | 'c4' | 'gitgraph' | 'xychart';
   source: string;
   expect: CompatExpectation;
   /** Free-text reason — shown in the test output for known-gap entries. */
@@ -498,6 +498,51 @@ flowchart LR
       quadrant-4 Mass appeal
       P1: [0.8, 0.9]
       P2: [0.2, 0.6]`,
+  },
+
+  // ── XY chart ───────────────────────────────────────────────────────────
+  {
+    name: 'xychart: bar + line over categories',
+    type: 'xychart',
+    expect: 'parses',
+    source: `xychart-beta
+      title "Sales Revenue"
+      x-axis [jan, feb, "mar 1"]
+      y-axis "Revenue (in $)" 4000 --> 11000
+      bar [5000, 6000, 7500]
+      line [5000, 6000, 7500]`,
+  },
+  {
+    name: 'xychart: horizontal, named series, point labels, negative numbers',
+    type: 'xychart',
+    expect: 'parses',
+    source: `xychart horizontal
+      x-axis Big Months [jan feb, mar]
+      y-axis Total Sales
+      bar "Gross Sales" [+3, -.5]
+      line trend [1.5 "low", 4]`,
+  },
+  {
+    name: 'xychart: numeric x-axis',
+    type: 'xychart',
+    expect: 'parses',
+    source: `xychart-beta
+      x-axis Year 2000 --> 2020
+      line [1, 4, 2]
+      line [3, 1]`,
+  },
+  {
+    name: 'xychart: chart settings',
+    type: 'xychart',
+    expect: 'known-gap',
+    note: 'Settings under config.xyChart (size, data labels, colors) are not applied.',
+    source: `---
+config:
+  xyChart:
+    showDataLabel: true
+---
+xychart
+  bar [1, 2]`,
   },
 
   // ── Journey ────────────────────────────────────────────────────────────

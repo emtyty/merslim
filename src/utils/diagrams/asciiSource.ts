@@ -21,6 +21,7 @@ import {
   buildTimelineAscii,
 } from './asciiBuilders';
 import { parseToIR } from './parser';
+import { buildXYChartAscii } from './xyChart';
 import type {
   ArchitectureIR,
   C4IR,
@@ -37,9 +38,10 @@ import type {
   SequenceIR,
   StateDiagramIR,
   TimelineIR,
+  XYChartIR,
 } from './types';
 
-/** Synchronous IR → ASCII dispatch. Covers all 14 diagram types. Callers
+/** Synchronous IR → ASCII dispatch. Covers every diagram type. Callers
  *  that already have an IR (e.g. the React toolbar) use this; callers with
  *  a raw source string use `sourceToAscii` instead. */
 export function asciiFromIR(ir: DiagramIR): string | null {
@@ -66,6 +68,8 @@ export function asciiFromIR(ir: DiagramIR): string | null {
       return buildTimelineAscii(ir as TimelineIR);
     case 'quadrant':
       return buildQuadrantAscii(ir as QuadrantChartIR);
+    case 'xychart':
+      return buildXYChartAscii(ir as XYChartIR);
     case 'gitgraph':
       return buildGitGraphAscii(ir as GitGraphIR);
     case 'architecture':

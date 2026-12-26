@@ -393,11 +393,12 @@ describe('asciiFromIR', () => {
     expect(text).toContain('A');
   });
 
-  it('handles all 14 diagram types without returning null', () => {
+  it('handles all 15 diagram types without returning null', () => {
     // Smoke check that every type wires to a builder. Empty IRs are OK; we
     // only assert the dispatch resolves.
     expect(asciiFromIR({ type: 'timeline', events: [] })).not.toBeNull();
     expect(asciiFromIR({ type: 'quadrant', points: [] })).not.toBeNull();
+    expect(asciiFromIR({ type: 'xychart', xAxis: {}, yAxis: {}, series: [] })).not.toBeNull();
     expect(asciiFromIR({ type: 'gitgraph', ops: [] })).not.toBeNull();
     expect(asciiFromIR({ type: 'architecture', nodes: [], edges: [] })).not.toBeNull();
     expect(asciiFromIR({ type: 'c4', variant: 'context', elements: [], relations: [] })).not.toBeNull();

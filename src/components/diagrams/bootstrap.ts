@@ -34,6 +34,11 @@ export function bootstrapDiagramRenderers(): void {
   });
 
   register({
+    type: 'xychart',
+    loader: () => import('./XYChartRenderer'),
+  });
+
+  register({
     type: 'journey',
     loader: () => import('./JourneyRenderer'),
   });
