@@ -1,15 +1,19 @@
 // Drawing modes. A look restyles a finished SVG, so every diagram type gets
-// it for free; only edge routing (`technical` runs edges at right angles) and
-// pie shades are decided earlier, in the builders.
+// it for free. Edge routing, chart shades and the brand colors of
+// `presentation` are decided earlier, in the builders.
 
 /**
  * - `default`: soft colors, rounded corners, curved edges.
  * - `sketch`: hand-drawn lines and lettering, for drafts.
  * - `technical`: grayscale, square corners, right-angled edges, for print.
+ * - `presentation`: solid shapes in one brand color, for slides.
  */
-export type DiagramLook = 'default' | 'sketch' | 'technical';
+export type DiagramLook = 'default' | 'sketch' | 'technical' | 'presentation';
 
-export const DIAGRAM_LOOKS: readonly DiagramLook[] = ['default', 'sketch', 'technical'];
+export const DIAGRAM_LOOKS: readonly DiagramLook[] = ['default', 'sketch', 'technical', 'presentation'];
+
+/** Whether edges run horizontally and vertically instead of in curves. */
+export const isRightAngled = (look?: DiagramLook) => look === 'technical' || look === 'presentation';
 
 /** Our names, plus mermaid's own `classic` and `handDrawn`. */
 export function parseLook(name: string): DiagramLook | undefined {
@@ -23,15 +27,15 @@ export function applyLook(svg: string, look: DiagramLook = 'default'): string {
   if (look === 'default') return svg;
   const canvas = parseColor(svg.match(/<rect\b[^>]*\bfill="([^"]*)"/)?.[1] ?? '');
   const dark = canvas !== null && luminance(canvas) < 0.5;
-  const restyle = look === 'sketch' ? sketchTag : technicalTag;
+  const restyle = { sketch: sketchTag, technical: technicalTag, presentation: presentationTag }[look];
   let inDefs = false;
   // Builders escape `<` and `>` in text and attributes, so tags are safe to match.
   return svg.replace(/<(\/?)([a-zA-Z]+)([^<>]*?)(\/?)>/g, (tag, closing: string, name: string, rest: string, selfClosed: string) => {
     if (name === 'defs') inDefs = !closing;
     if (closing) return tag;
     const attrs = readAttrs(rest);
-    // The colored edge of a flowchart box follows its outline exactly; both
-    // looks change that outline.
+    // The colored edge of a flowchart box follows its outline exactly; the
+    // other looks change that outline.
     if (attrs.get('class') === 'accent') return '';
     return restyle(name, attrs, { dark, inDefs, selfClosed: selfClosed !== '' }) ?? tag;
   });
@@ -58,7 +62,7 @@ function writeTag(name: string, attrs: Attrs, selfClosed: boolean): string {
 
 // ── Colors ───────────────────────────────────────────────────────────────
 
-type Rgba = [r: number, g: number, b: number, a: number];
+export type Rgba = [r: number, g: number, b: number, a: number];
 
 /** Names people use in `style` and `classDef`; others keep their color. */
 const NAMED: Record<string, string> = {
@@ -68,7 +72,7 @@ const NAMED: Record<string, string> = {
   olive: '#808000', gold: '#ffd700', lightblue: '#add8e6', lightgreen: '#90ee90', lightyellow: '#ffffe0', lightpink: '#ffb6c1',
 };
 
-function parseColor(color: string): Rgba | null {
+export function parseColor(color: string): Rgba | null {
   const name = color.trim().toLowerCase();
   const text = Object.hasOwn(NAMED, name) ? NAMED[name] : color.trim();
   const hex = text.match(/^#([\da-f]{3,8})$/i)?.[1];
@@ -82,7 +86,7 @@ function parseColor(color: string): Rgba | null {
   return null;
 }
 
-function formatColor([r, g, b, a]: Rgba): string {
+export function formatColor([r, g, b, a]: Rgba): string {
   const c = [r, g, b].map((v) => Math.round(Math.max(0, Math.min(255, v))));
   return a < 1 ? `rgba(${c.join(',')},${Math.round(a * 100) / 100})` : `#${c.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
 }
@@ -91,6 +95,12 @@ function formatColor([r, g, b, a]: Rgba): string {
 function luminance([r, g, b]: Rgba): number {
   const lin = [r, g, b].map((v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
   return lin[0] * 0.2126 + lin[1] * 0.7152 + lin[2] * 0.0722;
+}
+
+/** Contrast ratio as in WCAG, 1 to 21. */
+export function contrast(a: Rgba, b: Rgba): number {
+  const [x, y] = [luminance(a) + 0.05, luminance(b) + 0.05];
+  return Math.max(x, y) / Math.min(x, y);
 }
 
 /** The gray of equal luminance, which leaves every text contrast as it was. */
@@ -112,6 +122,15 @@ function strengthen(c: Rgba, dark: boolean, amount: number): Rgba {
 function mapColor(attrs: Attrs, key: string, fn: (c: Rgba) => Rgba): void {
   const color = parseColor(attrs.get(key) ?? '');
   if (color) attrs.set(key, formatColor(fn(color)));
+}
+
+// ── Presentation ─────────────────────────────────────────────────────────
+
+/** Colors come from the palette; only titles are left to do. */
+function presentationTag(name: string, attrs: Attrs, { selfClosed }: TagContext): string | null {
+  if (name !== 'text' || Number(attrs.get('font-size')) < 15) return null;
+  attrs.set('font-weight', '700');
+  return writeTag(name, attrs, selfClosed);
 }
 
 // ── Technical ────────────────────────────────────────────────────────────

@@ -5,11 +5,11 @@ import { buildGitGraphSvg, svgStringToElement } from '../../utils/diagrams/svgBu
 
 type GitGraphRendererProps = RendererProps<'gitgraph'>;
 
-export default function GitGraphRenderer({ ir, dark = false, look, handleRef }: GitGraphRendererProps) {
+export default function GitGraphRenderer({ ir, dark = false, look, accent, handleRef }: GitGraphRendererProps) {
   const theme = getDiagramTheme(dark);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const svg = useMemo(() => buildGitGraphSvg(ir, { dark, look }), [ir, dark, look]);
+  const svg = useMemo(() => buildGitGraphSvg(ir, { dark, look, accent }), [ir, dark, look, accent]);
 
   useEffect(() => {
     if (!handleRef) return;

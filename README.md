@@ -23,7 +23,7 @@ Mermaid is great, but it's heavy, opaque, and not easy to extend. `merslim` re-i
 - A pluggable renderer registry. Diagrams are React components; lazy-loaded by type so you only pay for what you use.
 - A serializer that walks the live DOM, inlines `getComputedStyle()` values onto a clone, and emits a self-contained SVG that opens identically in browsers, Inkscape, and Office.
 - Warnings with line numbers for anything the parser skips, so generated diagrams can be checked and corrected automatically.
-- Three [looks](#looks) (default, hand-drawn sketch, technical) for every diagram type. The builders are plain functions that return SVG strings, easy to fork.
+- Four [looks](#looks) (default, hand-drawn sketch, technical, presentation) for every diagram type. The builders are plain functions that return SVG strings, easy to fork.
 
 ## Supported diagram types
 
@@ -249,7 +249,7 @@ components — `<FlowchartRenderer ir={ir} dark={dark}/>`, `<PieRenderer/>`,
 
 ## Looks
 
-Every diagram type can be drawn in three ways. All of them work with `dark`.
+Every diagram type can be drawn in four ways. All of them work with `dark`.
 
 **`default`**
 
@@ -263,11 +263,16 @@ Every diagram type can be drawn in three ways. All of them work with `dark`.
 
 ![The same flowchart in the technical look: grayscale with right-angled edges](https://raw.githubusercontent.com/emtyty/merslim/main/docs/looks/technical.svg)
 
+**`presentation`**
+
+![The same flowchart in the presentation look: solid shapes in one brand color](https://raw.githubusercontent.com/emtyty/merslim/main/docs/looks/presentation.svg)
+
 | `look` | Style | Good for |
 |---|---|---|
 | `default` | Soft colors, rounded corners, curved edges | Docs, READMEs, slides |
 | `sketch` | Hand-drawn lines and lettering | Drafts, brainstorming |
 | `technical` | Grayscale, square corners, right-angled edges | Specs, papers, black-and-white print |
+| `presentation` | Solid shapes in tints of one brand color, one highlight color | Slides for sales, marketing, finance |
 
 ```tsx
 <DiagramRenderer source={source} look="sketch" />
@@ -284,6 +289,38 @@ explicit option wins. Mermaid's `handDrawn` and `classic` are accepted as
 
 `sketch` uses a handwriting font if the viewer has one (Comic Neue, Chalkboard
 or Comic Sans) and a plain one otherwise. No font is embedded.
+
+### Brand color
+
+`presentation` derives all its colors from one `accent`, navy by default:
+
+```ts
+await renderDiagram(source, { look: 'presentation', accent: '#0b6e4f' });
+```
+
+`<DiagramRenderer>` takes the same prop, the command line `--accent "#0b6e4f"`,
+and the source `accent: "#0b6e4f"` under `config:`, next to `look:`. Use hex,
+`rgb()` or a basic color name. Text switches between light and dark to stay
+readable, and colors set with `style` or `classDef` are kept. Other looks ignore
+the accent.
+
+Charts change a little too. Bars show their values if there is room and no line
+runs across them, and the largest bar of a single series, or the largest slice
+of a pie with up to six, gets the highlight color.
+
+To make another point, name the bar or slice with `highlight`:
+
+```yaml
+---
+config:
+  look: presentation
+  highlight: Won
+---
+```
+
+It is also an option and prop (`highlight: 'Won'`) and a flag (`--highlight Won`).
+With several series, the other bars fade instead. `none` highlights nothing, and
+a label that is not in the chart is reported in `warnings`.
 
 ## Dark mode
 
@@ -302,15 +339,15 @@ useEffect(() => watchDarkMode(setDark), []);
 
 | Export | Purpose |
 |---|---|
-| `<DiagramRenderer source dark look handleRef onError/>` | Parses a source string, dispatches to the matching renderer, exposes a `RendererHandle` ref. |
+| `<DiagramRenderer source dark look accent highlight handleRef onError/>` | Parses a source string, dispatches to the matching renderer, exposes a `RendererHandle` ref. |
 | `<DiagramExportToolbar source asciiSource filenameBase pngScale .../>` | Copy/download toolbar — 4 buttons by default (SVG/PNG copy + download), plus 2 more (ASCII copy + `.txt` download) when `asciiSource` is supplied. |
-| `<FlowchartRenderer/>` `<SequenceRenderer/>` `<ERRenderer/>` `<ClassRenderer/>` `<StateRenderer/>` `<GanttRenderer/>` `<TimelineRenderer/>` `<PieRenderer/>` `<QuadrantRenderer/>` `<XYChartRenderer/>` `<JourneyRenderer/>` `<MindmapRenderer/>` `<ArchitectureRenderer/>` `<C4Renderer/>` `<GitGraphRenderer/>` | Direct-mount renderer per diagram type. Same `RendererProps<T>` signature: `{ ir, dark, look, handleRef }`. Use these when you already have an IR. |
+| `<FlowchartRenderer/>` `<SequenceRenderer/>` `<ERRenderer/>` `<ClassRenderer/>` `<StateRenderer/>` `<GanttRenderer/>` `<TimelineRenderer/>` `<PieRenderer/>` `<QuadrantRenderer/>` `<XYChartRenderer/>` `<JourneyRenderer/>` `<MindmapRenderer/>` `<ArchitectureRenderer/>` `<C4Renderer/>` `<GitGraphRenderer/>` | Direct-mount renderer per diagram type. Same `RendererProps<T>` signature: `{ ir, dark, look, accent, highlight, handleRef }`. Use these when you already have an IR. |
 
 ### Parser / IR
 
 | Export | Type | Purpose |
 |---|---|---|
-| `parseToIR(source)` | `(string) => Promise<ParseResult>` | Mermaid syntax → typed IR. On success, narrows to `{ ok: true, type: DiagramType, ir: DiagramIR, warnings: ParseWarning[], title?: string, look?: DiagramLook }`. |
+| `parseToIR(source)` | `(string) => Promise<ParseResult>` | Mermaid syntax → typed IR. On success, narrows to `{ ok: true, type: DiagramType, ir: DiagramIR, warnings: ParseWarning[], title?: string, look?: DiagramLook, accent?: string, highlight?: string }`. |
 | `detectDiagramType(source)` | `(string) => Promise<RecognizedDiagramType \| null>` | Lightweight first-line check. Returns `null` for empty input, `'unsupported'` for unrecognized headers. |
 
 ### Builders (headless)
@@ -331,7 +368,7 @@ Plus the chart-shaped diagrams which never need positions:
 `buildPieSvg`, `buildQuadrantSvg`, `buildXYChartSvg`, `buildJourneySvg`, `buildGanttSvg`,
 `buildTimelineSvg`, `buildArchitectureSvg`, `buildC4Svg`, `buildGitGraphSvg`.
 
-All builders take a final `{ dark, look, padding }` options object and return a
+All builders take a final `{ dark, look, accent, highlight, padding }` options object and return a
 self-contained SVG string with `role="img"` and an `aria-label`.
 
 ### ASCII builders (headless)
@@ -397,7 +434,7 @@ Lines that merslim cannot read are reported in `warnings`, with their line numbe
 
 | Diagram | Gap |
 |---|---|
-| all | Themes and other frontmatter or `%%{init}%%` settings, except `title` and `look` |
+| all | Themes and other frontmatter or `%%{init}%%` settings, except `title`, `look`, `accent` and `highlight` |
 | flowchart | `click`, `linkStyle` and edge settings (`e1@{ animate: true }`) are not drawn |
 | class | `namespace { ... }`: the classes are drawn, the frame is not |
 | state | Parallel regions (`--`) are drawn together, without a divider |

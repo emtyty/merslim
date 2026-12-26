@@ -3,6 +3,7 @@ import { renderDiagram } from '../src/utils/diagrams/convenience';
 import { layoutFlowchart } from '../src/utils/diagrams/layout/dagreLayout';
 import { flowchartNodeSize } from '../src/utils/diagrams/layout/flowchartGeometry';
 import { parseFlowchart } from '../src/utils/diagrams/parser';
+import { DEFAULT_ACCENT, brandFor, sliceFills } from '../src/utils/diagrams/presentation';
 import type { DiagramLook } from '../src/utils/diagrams/types';
 import { COMPAT_CORPUS } from './compatCorpus';
 
@@ -15,14 +16,16 @@ async function draw(source: string, look?: DiagramLook, dark = false): Promise<s
 const parse = (svg: string) => new DOMParser().parseFromString(svg, 'image/svg+xml');
 const texts = (svg: string) => [...parse(svg).querySelectorAll('text')].map((t) => t.textContent);
 
-describe.each(['sketch', 'technical'] as const)('%s look', (look) => {
+describe.each(['sketch', 'technical', 'presentation'] as const)('%s look', (look) => {
   it.each(COMPAT_CORPUS.map((e) => [e.name, e.source]))('draws the same content: %s', async (_name, source) => {
     for (const dark of [false, true]) {
       const svg = await draw(source, look, dark);
       expect(parse(svg).querySelector('parsererror')).toBeNull();
       expect(svg).not.toMatch(/NaN|undefined|Infinity/);
       const plain = await draw(source, 'default', dark);
-      expect(texts(svg)).toEqual(texts(plain));
+      // Presentation charts may add value labels, but never drop a text.
+      if (look === 'presentation') expect(texts(svg)).toEqual(expect.arrayContaining(texts(plain)));
+      else expect(texts(svg)).toEqual(texts(plain));
       const arrows = (s: string) => s.match(/marker-end/g)?.length;
       expect(arrows(svg)).toBe(arrows(plain));
     }
@@ -82,6 +85,136 @@ describe('technical look', () => {
         expect(Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo), `edges ${a.edge} and ${b.edge} overlap`).toBeLessThan(2);
       }
     }
+  });
+});
+
+describe('presentation look', () => {
+  const luminance = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return r * 0.2126 + g * 0.7152 + b * 0.0722;
+  };
+  const contrast = (a: string, b: string) => {
+    const [x, y] = [luminance(a) + 0.05, luminance(b) + 0.05];
+    return Math.max(x, y) / Math.min(x, y);
+  };
+  const flow = 'flowchart LR\nA[One] --> B{Two}\nB --> C[(Three)]\nB --> D((Four))';
+  const present = async (source: string, accent?: string, dark = false) => {
+    const r = await renderDiagram(source, { look: 'presentation', accent, dark });
+    if (!r.ok) throw new Error(r.error);
+    return r.output;
+  };
+
+  it.each(['#0f4c81', '#7c3aed', 'orange', 'yellow', '#777', 'black', 'white'])('keeps text readable on %s', async (accent) => {
+    for (const dark of [false, true]) {
+      const { tints, highlight, danger, neutral, soft, softHighlight, series, ink } = brandFor(accent, dark);
+      for (const s of [...tints, highlight, danger, neutral, soft, softHighlight]) expect(contrast(s.fill, s.text)).toBeGreaterThan(4.5);
+      const canvas = dark ? '#0f172a' : '#ffffff';
+      expect(contrast(ink, canvas)).toBeGreaterThan(4.4);
+      expect(contrast(tints[0].fill, canvas)).toBeGreaterThan(1.5);
+      for (const c of series) expect(contrast(c, canvas)).toBeGreaterThan(2.3);
+      expect(new Set(series).size).toBe(series.length);
+    }
+  });
+
+  it('uses the accent as it is given', async () => {
+    expect(await present(flow, '#0F4C81')).toContain('fill="#0f4c81"');
+    expect(await present(flow)).toContain(`fill="${DEFAULT_ACCENT}"`);
+  });
+
+  it('leaves colors of the author alone', async () => {
+    const svg = await present(`${flow}\nstyle A fill:#fde68a,stroke:#dc2626\nstyle D fill:#123456`);
+    expect(svg).toMatch(/<rect [^>]*fill="#fde68a" stroke="#dc2626"/);
+    expect(svg).toMatch(/<circle [^>]*fill="#123456" stroke="#123456"/);
+  });
+
+  it.each([
+    ['frontmatter', `---\nconfig:\n  look: presentation\n  accent: "#0b6e4f"\n---\n${flow}`],
+    ['frontmatter without quotes', `---\nconfig:\n  look: presentation\n  accent: #0b6e4f\n---\n${flow}`],
+    ['an init block', `%%{init: {"look": "presentation", "accent": "#0b6e4f"}}%%\n${flow}`],
+  ])('reads the accent from %s', async (_name, source) => {
+    const r = await renderDiagram(source);
+    expect(r).toMatchObject({ ok: true, warnings: [], output: await present(flow, '#0b6e4f') });
+    expect(await present(source, '#7c3aed')).toBe(await present(flow, '#7c3aed')); // an option wins
+  });
+
+  it('reports an accent that is not a color', async () => {
+    expect(await renderDiagram(`---\nconfig:\n  accent: "url(#x)"\n---\n${flow}`)).toMatchObject({ ok: true, warnings: [{ line: 3 }] });
+    expect(await renderDiagram(flow, { accent: '"><script>' })).toMatchObject({ ok: false });
+  });
+
+  it('does not touch the other looks', async () => {
+    const r = await renderDiagram(flow, { accent: '#7c3aed' });
+    expect(r.ok && r.output).toBe(await draw(flow));
+  });
+
+  it('labels bars and highlights the largest', async () => {
+    const chart = (values: string, more = '') => present(`xychart-beta\nx-axis [a, b, c]\nbar [${values}]${more}`);
+    const highlight = brandFor(undefined, false).highlight.fill;
+    const bars = (svg: string) => [...svg.matchAll(/<\/title><path [^>]*fill="(#\w+)"/g)].map((m) => m[1] === highlight);
+    const svg = await chart('1200, 3100, 700');
+    expect(bars(svg)).toEqual([false, true, false]);
+    expect(texts(svg)).toEqual(expect.arrayContaining(['1,200', '3,100', '700']));
+    expect(bars(await chart('5, 9, 9'))).toEqual([false, false, false]); // no single largest
+    expect(bars(await chart('5, 9, 7', '\nline [1, 2, 3]'))).toEqual([false, false, false]);
+  });
+
+  describe('choosing the highlight', () => {
+    const HIGHLIGHT = brandFor(undefined, false).highlight.fill;
+    const funnel = 'xychart-beta\nx-axis [Lead, "Won deals", Lost]\nbar [400, 40, 90]';
+    const pie = 'pie\n"Ads": 60\n"Events": 30\n"Tools": 10';
+    const render = async (source: string, highlight?: string) => {
+      const r = await renderDiagram(source, { look: 'presentation', highlight });
+      if (!r.ok) throw new Error(r.error);
+      const fills = [...r.output.matchAll(/(?:<\/title>|<\/text>|\/>)<path d="M [^>]*?Z" fill="(#\w+)"/g)].map((m) => m[1]);
+      return { fills, marked: fills.map((f) => f === HIGHLIGHT), warnings: r.warnings };
+    };
+
+    it('marks the bar or slice of that name', async () => {
+      expect(await render(funnel, 'won deals')).toMatchObject({ marked: [false, true, false], warnings: [] });
+      expect(await render(pie, 'Tools')).toMatchObject({ marked: [false, false, true], warnings: [] });
+      const many = `pie\n${[9, 8, 7, 6, 5, 4, 3, 2].map((v, i) => `"S${i}": ${v}`).join('\n')}`;
+      expect((await render(many, 'S6')).marked.map(Number)).toEqual([0, 0, 0, 0, 0, 0, 1, 0]);
+    });
+
+    it('finds values on a numeric axis', async () => {
+      expect(await render('xychart-beta\nx-axis 2021 --> 2023\nbar [5, 9, 7]', '2023')).toMatchObject({ marked: [false, false, true], warnings: [] });
+    });
+
+    it('can be turned off, unless that is a label', async () => {
+      expect(await render(funnel, 'none')).toMatchObject({ marked: [false, false, false], warnings: [] });
+      expect(await render(pie, 'none')).toMatchObject({ marked: [false, false, false], warnings: [] });
+      expect(await render('pie\n"None": 1\n"Some": 5\n"All": 3', 'none')).toMatchObject({ marked: [true, false, false] });
+    });
+
+    it('fades the other bars when there are several series', async () => {
+      const source = 'xychart-beta\nx-axis [a, b]\nbar [5, 9]\nbar [4, 3]\nline [1, 2]';
+      const [before, after] = [(await render(source)).fills, (await render(source, 'b')).fills];
+      expect(before).toHaveLength(4);
+      expect(after.map((f, i) => f === before[i])).toEqual([false, true, false, true]);
+      expect((await render(source, 'none')).fills).toEqual(before);
+    });
+
+    it.each([
+      ['frontmatter', `---\nconfig:\n  look: presentation\n  highlight: Won deals\n---\n${funnel}`],
+      ['an init block', `%%{init: {"look": "presentation", "highlight": "Won deals"}}%%\n${funnel}`],
+    ])('reads it from %s', async (_name, source) => {
+      expect(await render(source)).toMatchObject({ marked: [false, true, false], warnings: [] });
+      expect((await render(source, 'Lost')).marked).toEqual([false, false, true]); // an option wins
+    });
+
+    it('warns when nothing can be highlighted', async () => {
+      expect(await render(funnel, 'Wno')).toMatchObject({ marked: [false, false, false], warnings: [{ line: 1 }] });
+      expect((await render(`---\nconfig:\n  highlight: Wno\n---\n${funnel}`)).warnings).toMatchObject([{ line: 3 }]);
+      expect((await render(flow, 'One')).warnings).toHaveLength(1);
+      expect((await render('xychart-beta\nx-axis [a, b]\nline [1, 2]', 'a')).warnings).toHaveLength(1);
+    });
+  });
+
+  it('highlights the largest pie slice', () => {
+    const brand = brandFor(undefined, false);
+    const fills = sliceFills([10, 60, 30], brand, false);
+    expect(fills.map((f) => f === brand.highlight.fill)).toEqual([false, true, false]);
+    expect(new Set(sliceFills([9, 8, 7, 6, 5, 4], brand, false)).size).toBe(6);
   });
 });
 

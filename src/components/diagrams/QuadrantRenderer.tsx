@@ -5,11 +5,11 @@ import { buildQuadrantSvg, svgStringToElement } from '../../utils/diagrams/svgBu
 
 type QuadrantRendererProps = RendererProps<'quadrant'>;
 
-export default function QuadrantRenderer({ ir, dark = false, look, handleRef }: QuadrantRendererProps) {
+export default function QuadrantRenderer({ ir, dark = false, look, accent, handleRef }: QuadrantRendererProps) {
   const theme = getDiagramTheme(dark);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const svg = useMemo(() => buildQuadrantSvg(ir, { dark, look }), [ir, dark, look]);
+  const svg = useMemo(() => buildQuadrantSvg(ir, { dark, look, accent }), [ir, dark, look, accent]);
 
   useEffect(() => {
     if (!handleRef) return;

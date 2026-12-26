@@ -27,6 +27,7 @@ export {
   mindmapToSvg,
 } from './utils/diagrams/convenience';
 export { DIAGRAM_LOOKS } from './utils/diagrams/look';
+export { DEFAULT_ACCENT } from './utils/diagrams/presentation';
 export type { RenderResult, SvgOptions } from './utils/diagrams/convenience';
 export {
   buildFlowchartSvg,

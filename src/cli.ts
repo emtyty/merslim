@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util';
 import { version } from '../package.json';
 import { renderDiagram } from './utils/diagrams/convenience';
 import { DIAGRAM_LOOKS, parseLook } from './utils/diagrams/look';
+import { parseAccent } from './utils/diagrams/presentation';
 
 const HELP = `merslim ${version}: draw mermaid diagrams without a browser
 
@@ -21,8 +22,11 @@ Options:
   -o, --output <file>   Output file. A .txt extension selects ascii.
   -f, --format <name>   svg (default) or ascii
       --dark            Dark colors
-  -l, --look <name>     default, sketch (hand-drawn) or technical (grayscale,
-                        right angles)
+  -l, --look <name>     default, sketch (hand-drawn), technical (grayscale,
+                        right angles) or presentation (solid brand colors)
+      --accent <color>  Brand color for presentation, such as "#0f4c81"
+      --highlight <label>
+                        Bar or pie slice to highlight in presentation, or none
       --strict          Fail, and write nothing, if there are warnings
   -h, --help            Show this help
   -v, --version         Show the version
@@ -46,6 +50,8 @@ function parse(argv: string[]) {
         format: { type: 'string', short: 'f' },
         dark: { type: 'boolean' },
         look: { type: 'string', short: 'l' },
+        accent: { type: 'string' },
+        highlight: { type: 'string' },
         strict: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
         version: { type: 'boolean', short: 'v' },
@@ -77,10 +83,13 @@ async function main(argv: string[]): Promise<number> {
   if (values.look !== undefined && !look) {
     throw new UsageError(`Unknown look "${values.look}", expected ${DIAGRAM_LOOKS.join(', ')}`);
   }
+  if (values.accent !== undefined && !parseAccent(values.accent)) {
+    throw new UsageError(`Unknown accent "${values.accent}", expected a color such as #0f4c81`);
+  }
 
   const source = readFileSync(input === '-' ? 0 : input, 'utf8');
   const name = input === '-' ? 'stdin' : input;
-  const result = await renderDiagram(source, { format, dark: values.dark, look });
+  const result = await renderDiagram(source, { format, dark: values.dark, look, accent: values.accent, highlight: values.highlight });
   if (!result.ok) {
     console.error(`${name}: error: ${result.error}`);
     return 1;

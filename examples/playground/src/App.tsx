@@ -7,6 +7,7 @@ import {
   isDarkMode,
   parseToIR,
   watchDarkMode,
+  DEFAULT_ACCENT,
   DIAGRAM_LOOKS,
   type DiagramIR,
   type DiagramLook,
@@ -21,6 +22,8 @@ export default function App() {
   const [source, setSource] = useState<string>(SAMPLES.flowchart.source);
   const [dark, setDark] = useState<boolean>(isDarkMode);
   const [look, setLook] = useState<DiagramLook>('default');
+  const [accent, setAccent] = useState<string>(DEFAULT_ACCENT);
+  const [highlight, setHighlight] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [ir, setIr] = useState<DiagramIR | null>(null);
   const handleRef = useRef<RendererHandle | null>(null);
@@ -53,7 +56,17 @@ export default function App() {
     setActive(key);
     setSource(SAMPLES[key].source);
     setError(null);
+    setHighlight('');
   }
+
+  // What can be highlighted: pie slices, or the categories of a bar chart.
+  const labels = useMemo(() => {
+    if (ir?.type === 'pie') return [...new Set(ir.slices.map((s) => s.label))];
+    if (ir?.type === 'xychart' && ir.series.some((s) => s.kind === 'bar')) return [...new Set(ir.xAxis.categories ?? [])];
+    return [];
+  }, [ir]);
+  // Editing the source may remove the label.
+  const chosen = highlight === 'none' || labels.includes(highlight) ? highlight : '';
 
   const sampleKeys = useMemo(() => Object.keys(SAMPLES) as SampleKey[], []);
 
@@ -87,6 +100,26 @@ export default function App() {
           ))}
         </div>
 
+        {look === 'presentation' && (
+          <label className="accent">
+            Brand color
+            <input type="color" value={accent} onChange={(e) => setAccent(e.target.value)} />
+          </label>
+        )}
+
+        {look === 'presentation' && labels.length > 0 && (
+          <label className="accent">
+            Highlight
+            <select value={chosen} onChange={(e) => setHighlight(e.target.value)}>
+              <option value="">Automatic</option>
+              {labels.map((l) => (
+                <option key={l}>{l}</option>
+              ))}
+              <option value="none">None</option>
+            </select>
+          </label>
+        )}
+
         <label className="editor-label">Source</label>
         <textarea
           className="editor"
@@ -113,6 +146,8 @@ export default function App() {
             source={source}
             dark={dark}
             look={look}
+            accent={accent}
+            highlight={chosen || undefined}
             handleRef={handleRef}
             onError={setError}
           />

@@ -84,6 +84,11 @@ export interface RendererProps<T extends DiagramType = DiagramType> {
   dark?: boolean;
   /** Drawing mode. Default: `default`. */
   look?: DiagramLook;
+  /** Brand color for the `presentation` look. Default: navy. */
+  accent?: string;
+  /** Label of the bar or pie slice to highlight in the `presentation` look, or
+   *  `none`. Default: the largest. */
+  highlight?: string;
   /** Ref the renderer will populate with a RendererHandle on mount. */
   handleRef?: RefObject<RendererHandle | null>;
 }

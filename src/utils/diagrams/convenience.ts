@@ -5,7 +5,8 @@
 
 import { asciiFromIR } from './asciiSource';
 import { layoutFlowchart } from './layout/dagreLayout';
-import { applyLook, type DiagramLook } from './look';
+import { applyLook, isRightAngled, type DiagramLook } from './look';
+import { findLabel, isNone, parseAccent } from './presentation';
 import { parseToIR } from './parser';
 import { sequenceToSvg } from './sequenceSvg';
 import {
@@ -25,7 +26,7 @@ import {
   palette,
   stateToSvg,
 } from './svgBuilders';
-import { buildXYChartSvg } from './xyChart';
+import { barNames, buildXYChartSvg } from './xyChart';
 import type { DiagramIR, DiagramType, FlowchartIR, ParseWarning } from './types';
 
 export { classToSvg, erToSvg, mindmapToSvg, sequenceToSvg, stateToSvg };
@@ -34,13 +35,20 @@ export interface SvgOptions {
   dark?: boolean;
   /** Drawing mode. Default: what the source asks for, else `default`. */
   look?: DiagramLook;
+  /** Brand color for the `presentation` look: hex, `rgb()` or a basic color
+   *  name. Default: what the source asks for, else navy. */
+  accent?: string;
+  /** Label of the bar or pie slice to highlight in the `presentation` look, or
+   *  `none`. Default: what the source
+   *  asks for, else the largest. */
+  highlight?: string;
   /** Outer canvas padding around the drawing. */
   padding?: number;
 }
 
 /** One-call flowchart → SVG. Internally runs dagre layout. */
 export function flowchartToSvg(ir: FlowchartIR, options: SvgOptions = {}): string {
-  const { nodePositions, edgeRoutes } = layoutFlowchart(ir, { rightAngles: options.look === 'technical' });
+  const { nodePositions, edgeRoutes } = layoutFlowchart(ir, { rightAngles: isRightAngled(options.look) });
   return buildFlowchartSvg(ir, nodePositions, { ...options, edgeRoutes });
 }
 
@@ -85,7 +93,7 @@ function withTitle(svg: string, title: string, dark: boolean, look?: DiagramLook
   const box = svg.match(/viewBox="(\S+) (\S+) (\S+) (\S+)" width="\S+" height="\S+"/);
   if (!box) return svg;
   const [x, y, w, h] = box.slice(1).map(Number);
-  const { common } = palette(dark);
+  const { common } = palette({ dark, look });
   const strip = 32;
   const heading = applyLook(
     `<rect x="${x}" y="${y - strip}" width="${w}" height="${strip + 1}" fill="${common.canvasBg}"/>` +
@@ -95,6 +103,14 @@ function withTitle(svg: string, title: string, dark: boolean, look?: DiagramLook
   return svg
     .replace(box[0], `viewBox="${x} ${y - strip} ${w} ${h + strip}" width="${w}" height="${h + strip}"`)
     .replace(/<\/svg>\s*$/, () => `${heading}</svg>`);
+}
+
+/** Why nothing gets highlighted, if that is so. */
+function highlightProblem(ir: DiagramIR, wanted: string): string | undefined {
+  const names = ir.type === 'pie' ? ir.slices.map((s) => s.label) : ir.type === 'xychart' ? barNames(ir) : [];
+  if (isNone(names, wanted) || findLabel(names, wanted).length > 0) return undefined;
+  if (names.length === 0) return `Highlight "${wanted}" has no effect: only bars and pie slices can be highlighted`;
+  return `Highlight "${wanted}" is not in the chart, so nothing is highlighted`;
 }
 
 export type RenderResult =
@@ -110,15 +126,26 @@ export async function renderDiagram(
 ): Promise<RenderResult> {
   const parsed = await parseToIR(source);
   if (!parsed.ok) return { ok: false, error: parsed.error };
-  const { type, ir, warnings, title, look } = parsed;
+  const { type, ir, warnings, title } = parsed;
+  const look = options.look ?? parsed.look;
+  const accent = options.accent ?? parsed.accent;
+  if (accent !== undefined && !parseAccent(accent)) return { ok: false, error: `Unknown accent color "${accent}"` };
+  const highlight = options.highlight ?? parsed.highlight;
+  if (highlight !== undefined && look === 'presentation' && options.format !== 'ascii') {
+    const message = highlightProblem(ir, highlight);
+    // Options have no line of their own.
+    const at = options.highlight === undefined ? source.split(/\r\n?|\n/).findIndex((l) => /\bhighlight["']?\s*:/.test(l)) : 0;
+    if (message) warnings.push({ line: Math.max(0, at) + 1, message });
+    warnings.sort((a, b) => a.line - b.line);
+  }
   try {
     let output: string;
     if (options.format === 'ascii') {
       const text = asciiFromIR(ir) ?? '';
       output = title ? `${title}\n\n${text}` : text;
     } else {
-      output = svgFromIR(ir, { ...options, look: options.look ?? look });
-      if (title) output = withTitle(output, title, options.dark ?? false, options.look ?? look);
+      output = svgFromIR(ir, { ...options, look, accent, highlight });
+      if (title) output = withTitle(output, title, options.dark ?? false, look);
     }
     return { ok: true, type, output, warnings };
   } catch (err) {

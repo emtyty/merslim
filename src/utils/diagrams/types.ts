@@ -598,6 +598,10 @@ export interface ParseSuccess {
   title?: string;
   /** `look:` from the frontmatter or an `%%{init}%%` block. */
   look?: DiagramLook;
+  /** `accent:` from the same places, as a hex color. */
+  accent?: string;
+  /** `highlight:` from the same places. */
+  highlight?: string;
 }
 
 export interface ParseFailure {

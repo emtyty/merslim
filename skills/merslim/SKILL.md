@@ -34,6 +34,9 @@ which lines it could not read, so you can fix them before anyone sees the result
 | `--dark` | Dark colors |
 | `--look sketch` | Hand-drawn, see below |
 | `--look technical` | Grayscale with right-angled lines, see below |
+| `--look presentation` | Solid brand colors for slides, see below |
+| `--accent "#0b6e4f"` | Brand color for `presentation` |
+| `--highlight "Won"` | Bar or pie slice to stress in `presentation`, or `none` |
 | `--strict` | Writes nothing if there are warnings |
 | `-` as the file | Reads stdin |
 
@@ -43,9 +46,10 @@ Exit codes: 0 ok, 1 could not read, parse or write, 2 wrong usage, 3 warnings (`
 
 | Look | Use for |
 |---|---|
-| `default` | Most diagrams: READMEs, docs, slides |
+| `default` | Most diagrams: READMEs and docs |
 | `sketch` | Drafts and ideas still open for discussion |
 | `technical` | Specs, papers and black-and-white print. Colors turn gray, so do not rely on them |
+| `presentation` | Slides and reports for sales, marketing, finance or management. Pass their brand color as `--accent`; the default is navy |
 
 Use `default` unless the user or the purpose calls for another. To fix the look
 in the source, so that every render uses it, put it in the frontmatter:
@@ -56,6 +60,10 @@ config:
   look: sketch
 ---
 ```
+
+For `presentation`, `accent: "#0b6e4f"` goes next to `look`. By default
+it highlights the largest bar of a single series or the largest pie slice. If
+the user wants to make another point, name that label with `highlight: Won`.
 
 Looks change SVG only, not text output.
 
@@ -251,5 +259,5 @@ gitGraph
 
 These give a warning, so leave them out: flowchart `click` and `linkStyle`,
 class `namespace` frames, parallel state regions (`--`), mermaid themes and
-any frontmatter or `%%{init}%%` setting other than `title` and `look`. For colors, use `--dark`, `classDef` and `style`.
+any frontmatter or `%%{init}%%` setting other than `title`, `look`, `accent` and `highlight`. For colors, use `--dark`, `classDef` and `style`.
 Diagram types not shown above are not supported.

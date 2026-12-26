@@ -10,11 +10,11 @@ type GanttRendererProps = RendererProps<'gantt'>;
 // keeps "what you see is what you export" guaranteed by construction, and
 // drops the vis-timeline dependency for Gantt diagrams.
 
-export default function GanttRenderer({ ir, dark = false, look, handleRef }: GanttRendererProps) {
+export default function GanttRenderer({ ir, dark = false, look, accent, handleRef }: GanttRendererProps) {
   const theme = getDiagramTheme(dark);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const svg = useMemo(() => buildGanttSvg(ir, { dark, look }), [ir, dark, look]);
+  const svg = useMemo(() => buildGanttSvg(ir, { dark, look, accent }), [ir, dark, look, accent]);
 
   useEffect(() => {
     if (!handleRef) return;

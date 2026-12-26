@@ -8,11 +8,11 @@ import { svgStringToElement } from '../../utils/diagrams/svgBuilders';
 
 type StateRendererProps = RendererProps<'state'>;
 
-export default function StateRenderer({ ir, dark = false, look, handleRef }: StateRendererProps) {
+export default function StateRenderer({ ir, dark = false, look, accent, handleRef }: StateRendererProps) {
   const theme = getDiagramTheme(dark);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const svg = useMemo(() => stateToSvg(ir, { dark, look }), [ir, dark, look]);
+  const svg = useMemo(() => stateToSvg(ir, { dark, look, accent }), [ir, dark, look, accent]);
 
   useEffect(() => {
     if (!handleRef) return;
