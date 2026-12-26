@@ -9,37 +9,46 @@
 // writing to (col=20, row=5) on an initially-empty canvas allocates the
 // required rows/columns and pads with spaces.
 
+import { glyphs } from './textWidth';
+
 const SPACE = ' ';
 
 // Box-drawing character classification. Each glyph reports which of its four
 // edges (left/right/up/down) is occupied; the junction merger ORs the masks
 // of two overlapping glyphs and looks up the result.
-const enum Edge {
-  None = 0,
-  L = 1,
-  R = 2,
-  U = 4,
-  D = 8,
-}
+export const LEFT = 1;
+export const RIGHT = 2;
+export const UP = 4;
+export const DOWN = 8;
 
 const GLYPH_EDGES: Record<string, number> = {
-  '─': Edge.L | Edge.R,
-  '│': Edge.U | Edge.D,
-  '┌': Edge.R | Edge.D,
-  '┐': Edge.L | Edge.D,
-  '└': Edge.R | Edge.U,
-  '┘': Edge.L | Edge.U,
-  '├': Edge.R | Edge.U | Edge.D,
-  '┤': Edge.L | Edge.U | Edge.D,
-  '┬': Edge.L | Edge.R | Edge.D,
-  '┴': Edge.L | Edge.R | Edge.U,
-  '┼': Edge.L | Edge.R | Edge.U | Edge.D,
+  '─': LEFT | RIGHT,
+  '│': UP | DOWN,
+  '┌': RIGHT | DOWN,
+  '┐': LEFT | DOWN,
+  '└': RIGHT | UP,
+  '┘': LEFT | UP,
+  '├': RIGHT | UP | DOWN,
+  '┤': LEFT | UP | DOWN,
+  '┬': LEFT | RIGHT | DOWN,
+  '┴': LEFT | RIGHT | UP,
+  '┼': LEFT | RIGHT | UP | DOWN,
 };
 
 // Reverse lookup: edge mask → glyph.
 const EDGES_TO_GLYPH: Record<number, string> = {};
 for (const [glyph, mask] of Object.entries(GLYPH_EDGES)) {
   EDGES_TO_GLYPH[mask] = glyph;
+}
+// Dashed lines join like solid ones, but are never the result of a join.
+GLYPH_EDGES['╌'] = LEFT | RIGHT;
+GLYPH_EDGES['╎'] = UP | DOWN;
+
+/** The glyph that connects the given edges. */
+export function glyphFor(mask: number, dashed = false): string {
+  if (dashed && mask === (LEFT | RIGHT)) return '╌';
+  if (dashed && mask === (UP | DOWN)) return '╎';
+  return EDGES_TO_GLYPH[mask] ?? SPACE;
 }
 
 /** Merge a glyph into an existing cell, picking the right junction char.
@@ -50,6 +59,8 @@ function mergeGlyph(existing: string, incoming: string): string {
   const b = GLYPH_EDGES[incoming];
   if (a === undefined || b === undefined) return incoming;
   const merged = a | b;
+  if (merged === b) return incoming;
+  if (merged === a) return existing;
   return EDGES_TO_GLYPH[merged] ?? incoming;
 }
 
@@ -68,6 +79,20 @@ export class AsciiCanvas {
     return this.rows.length;
   }
 
+  /** The character at (col,row); empty for the second half of a wide one. */
+  at(col: number, row: number): string {
+    return this.rows[row]?.[col] ?? SPACE;
+  }
+
+  /** Replace a cell. Overwriting half of a wide character blanks the rest. */
+  private set(col: number, row: number, glyph: string): void {
+    this.ensure(col, row);
+    const r = this.rows[row];
+    if (r[col] === '' && col > 0) r[col - 1] = SPACE;
+    if (r[col + 1] === '') r[col + 1] = SPACE;
+    r[col] = glyph;
+  }
+
   private ensure(col: number, row: number): void {
     while (this.rows.length <= row) this.rows.push([]);
     const r = this.rows[row];
@@ -83,16 +108,25 @@ export class AsciiCanvas {
     const r = Math.max(0, Math.round(row));
     this.ensure(c, r);
     const cur = this.rows[r][c];
-    this.rows[r][c] = merge ? mergeGlyph(cur, ch) : ch;
+    this.set(c, r, merge ? mergeGlyph(cur, ch) : ch);
   }
 
   /** Write a string starting at (col,row). Does not wrap. */
   drawText(col: number, row: number, text: string): void {
     const c0 = Math.max(0, Math.round(col));
     const r = Math.max(0, Math.round(row));
-    for (let i = 0; i < text.length; i++) {
-      this.ensure(c0 + i, r);
-      this.rows[r][c0 + i] = text[i];
+    let c = c0;
+    for (const { glyph, width } of glyphs(text)) {
+      if (width === 0) {
+        if (c > c0) this.rows[r][this.rows[r][c - 1] === '' ? c - 2 : c - 1] += glyph;
+        continue;
+      }
+      this.set(c, r, glyph);
+      if (width === 2) {
+        this.set(c + 1, r, SPACE);
+        this.rows[r][c + 1] = '';
+      }
+      c += width;
     }
   }
 

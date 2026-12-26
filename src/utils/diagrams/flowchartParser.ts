@@ -299,6 +299,8 @@ function parseNode(c: Cursor, warn: (message: string) => void): NodeDecl | null 
 // ── Links ────────────────────────────────────────────────────────────────
 
 interface Link {
+  /** The `e1` of `A e1@--> B`. */
+  id?: string;
   kind: EdgeKind;
   label?: string;
   source?: EdgeArrow;
@@ -389,7 +391,14 @@ function findLinkEnd(text: string, from: number, kind: EdgeKind): { start: numbe
 function parseLink(c: Cursor): Link | null {
   const start = c.pos;
   c.skipSpace();
-  c.take(/[\w-]+@(?=[<xo]?(?:--|==|-\.))/y); // edge id
+  const id = c.take(/([\w-]+)@(?=[<xo]?(?:--|==|-\.))/y)?.[1];
+  const link = parseLinkBody(c);
+  if (!link) c.pos = start;
+  else if (id) link.id = id;
+  return link;
+}
+
+function parseLinkBody(c: Cursor): Link | null {
   const text = c.text;
 
   const invisible = run(text, c.pos, '~');
@@ -412,10 +421,7 @@ function parseLink(c: Cursor): Link | null {
   }
 
   const opener = c.take(/--|==|-\./y);
-  if (!opener) {
-    c.pos = start;
-    return null;
-  }
+  if (!opener) return null;
   const kind: EdgeKind = opener[0] === '--' ? 'solid' : opener[0] === '==' ? 'thick' : 'dashed';
   const end = findLinkEnd(text, c.pos, kind);
   if (end) {
@@ -425,7 +431,6 @@ function parseLink(c: Cursor): Link | null {
   }
   // `A -- B`: not valid mermaid, but the intent is clear.
   if (kind !== 'dashed') return { kind, source, target: 'none', minLength: 1 };
-  c.pos = start;
   return null;
 }
 
@@ -497,6 +502,8 @@ export function parseFlowchart(source: string, warn: Warn = noWarn): FlowchartIR
   const classDefs = new Map<string, StyleIR>();
   const classesOf = new Map<string, string[]>();
   const styleOf = new Map<string, StyleIR>();
+  const edgeIds = new Set<string>();
+  const declaredAt = new Map<SubgraphIR, number>();
 
   const addClasses = (id: string, names: string[]) => {
     if (names.length) classesOf.set(id, [...(classesOf.get(id) ?? []), ...names]);
@@ -551,6 +558,7 @@ export function parseFlowchart(source: string, warn: Warn = noWarn): FlowchartIR
       let id = baseId || 'subgraph';
       for (let n = 2; subgraphById.has(id); n++) id = `${baseId || 'subgraph'}#${n}`;
       const sg: SubgraphIR = { id, label };
+      declaredAt.set(sg, line);
       subgraphById.set(id, sg);
       const parent = subgraphStack[subgraphStack.length - 1]?.sg;
       if (parent) (parent.subgraphs ??= []).push(sg);
@@ -594,6 +602,13 @@ export function parseFlowchart(source: string, warn: Warn = noWarn): FlowchartIR
     }
     if (word === 'accTitle' || word === 'accDescr') continue;
 
+    // `e1@{ animate: true }` configures an edge; it does not declare a node.
+    const edgeId = text.match(/^([\w-]+)@\{/)?.[1];
+    if (edgeId && edgeIds.has(edgeId)) {
+      warn(line, `Settings of edge "${edgeId}" are not supported and were ignored`);
+      continue;
+    }
+
     // node (& node)* (link node (& node)*)*
     const c = new Cursor(text);
     const warnHere = (message: string) => warn(line, message);
@@ -628,6 +643,7 @@ export function parseFlowchart(source: string, warn: Warn = noWarn): FlowchartIR
         break;
       }
       to.forEach(ensureNode);
+      if (link.id) edgeIds.add(link.id);
       for (const f of from) {
         for (const t of to) {
           const e: EdgeIR = { source: f.id, target: t.id, kind: link.kind };
@@ -646,6 +662,13 @@ export function parseFlowchart(source: string, warn: Warn = noWarn): FlowchartIR
   }
 
   for (const { sg, line } of subgraphStack) warn(line, `Subgraph ${quoteSource(sg.label)} is never closed with "end"`);
+
+  // Nested subgraphs come after their parent, so walk backwards.
+  const filled = new Set([...nodes.values()].filter((n) => !subgraphById.has(n.id) || labelled.has(n.id)).map((n) => n.subgraph));
+  for (const sg of [...subgraphById.values()].reverse()) {
+    if (sg.subgraphs?.some((child) => filled.has(child.id))) filled.add(sg.id);
+    if (!filled.has(sg.id)) warn(declaredAt.get(sg)!, `Subgraph ${quoteSource(sg.label)} is empty and is not drawn, nor are edges to it`);
+  }
 
   // Styles: classDef default, then classes in order, then `style`.
   const applyStyle = (target: { id: string; style?: StyleIR }, isNode: boolean) => {

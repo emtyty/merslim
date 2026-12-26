@@ -119,6 +119,18 @@ export const SUBGRAPH_TITLE_FONT_SIZE = 12;
 export const SUBGRAPH_HEADER = 36;
 export const SUBGRAPH_PADDING = 16;
 
+/** Space a frame takes around its content, in px or in character cells. */
+export interface FrameMetrics {
+  /** Left and right. */
+  side: number;
+  top: number;
+  bottom: number;
+  /** Frame width needed to show the title on one line. */
+  titleWidth: (label: string) => number;
+  /** Keep frames on whole units, for character cells. */
+  snap?: boolean;
+}
+
 export interface FlatSubgraph {
   id: string;
   label: string;
@@ -149,11 +161,19 @@ export function subgraphTitleWidth(label: string): number {
   return Math.ceil(estimateTextWidth(text, SUBGRAPH_TITLE_FONT_SIZE)) + SUBGRAPH_PADDING * 2;
 }
 
+export const SVG_FRAME: FrameMetrics = {
+  side: SUBGRAPH_PADDING,
+  top: SUBGRAPH_HEADER,
+  bottom: SUBGRAPH_PADDING,
+  titleWidth: subgraphTitleWidth,
+};
+
 /** Frame rectangle for each subgraph, wrapped around its nodes and nested
  *  frames. Subgraphs without any positioned node get no frame. */
 export function computeSubgraphBoxes(
   ir: FlowchartIR,
   nodeBoxes: Map<string, BBox>,
+  metrics: FrameMetrics = SVG_FRAME,
 ): Map<string, BBox> {
   const flat = flattenSubgraphs(ir.subgraphs);
   const content = new Map<string, BBox[]>(flat.map((sg) => [sg.id, []]));
@@ -167,12 +187,13 @@ export function computeSubgraphBoxes(
   for (const sg of [...flat].reverse()) {
     const boxes = content.get(sg.id)!;
     if (boxes.length === 0) continue;
-    const left = Math.min(...boxes.map((b) => b.x)) - SUBGRAPH_PADDING;
-    const right = Math.max(...boxes.map((b) => b.x + b.width)) + SUBGRAPH_PADDING;
-    const top = Math.min(...boxes.map((b) => b.y)) - SUBGRAPH_HEADER;
-    const bottom = Math.max(...boxes.map((b) => b.y + b.height)) + SUBGRAPH_PADDING;
-    const width = Math.max(right - left, subgraphTitleWidth(sg.label));
-    const frame = { x: (left + right - width) / 2, y: top, width, height: bottom - top };
+    const left = Math.min(...boxes.map((b) => b.x)) - metrics.side;
+    const right = Math.max(...boxes.map((b) => b.x + b.width)) + metrics.side;
+    const top = Math.min(...boxes.map((b) => b.y)) - metrics.top;
+    const bottom = Math.max(...boxes.map((b) => b.y + b.height)) + metrics.bottom;
+    const width = Math.max(right - left, metrics.titleWidth(sg.label));
+    const x = (left + right - width) / 2;
+    const frame = { x: metrics.snap ? Math.floor(x) : x, y: top, width, height: bottom - top };
     frames.set(sg.id, frame);
     if (sg.parent) content.get(sg.parent)?.push(frame);
   }

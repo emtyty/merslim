@@ -7,12 +7,12 @@ import dagre from 'dagre';
 import type { FlowchartIR, FlowDirection, NodeIR } from '../types';
 import {
   SLANT,
-  SUBGRAPH_PADDING,
+  SVG_FRAME,
   computeSubgraphBoxes,
   flattenSubgraphs,
   flowchartNodeSize,
-  subgraphTitleWidth,
   type BBox,
+  type FrameMetrics,
   type NodeSize,
 } from './flowchartGeometry';
 import { SELF_LOOP_SIZE, edgeLabelSize, routeEdges, type EdgeRoute, type Point, type RouteEnd } from './edgeRouting';
@@ -45,6 +45,10 @@ export interface DagreLayoutOptions {
   /** Leave room for subgraph frames, their titles and edge labels, and route
    *  the edges. Default: true. Turn off when node sizes are not in px. */
   subgraphFrames?: boolean;
+  /** Frame size to leave room for when `subgraphFrames` is off. */
+  frameMetrics?: FrameMetrics;
+  /** Least distance of long edges to what they pass. Default: 20. */
+  edgeSeparation?: number;
   /** Run edges horizontally and vertically instead of in curves. */
   rightAngles?: boolean;
 }
@@ -66,13 +70,15 @@ export function layoutFlowchart(ir: FlowchartIR, options: DagreLayoutOptions = {
   }
 
   const first = runDagre(ir, sizes, sizes, options);
-  if (options.subgraphFrames === false) return { ...first, edgeRoutes: [] };
+  const inPixels = options.subgraphFrames !== false;
+  const metrics = options.frameMetrics ?? (inPixels ? SVG_FRAME : null);
 
   // Dagre sizes a cluster by its content only, so a title wider than that
   // would run into the neighbours. Reserve the missing width on one node of
   // each such subgraph and lay out again; the node itself is not drawn wider.
-  const slots = ir.subgraphs?.length ? reserveTitleWidth(ir, sizes, first.nodePositions) : null;
+  const slots = metrics && ir.subgraphs?.length ? reserveTitleWidth(ir, sizes, first.nodePositions, metrics) : null;
   const result = slots ? runDagre(ir, sizes, slots, options) : first;
+  if (!inPixels) return { ...result, edgeRoutes: [] };
 
   const margin = options.margin ?? 24;
   const boxes = toBoxes(result.nodePositions, sizes);
@@ -160,6 +166,7 @@ function reserveTitleWidth(
   ir: FlowchartIR,
   sizes: Map<string, NodeSize>,
   positions: Map<string, { x: number; y: number }>,
+  metrics: FrameMetrics,
 ): Map<string, NodeSize> | null {
   const boxes = toBoxes(positions, sizes);
   const slots = new Map(sizes);
@@ -173,7 +180,7 @@ function reserveTitleWidth(
     if (members.length === 0) continue;
     const left = Math.min(...members.map((n) => boxes.get(n.id)!.x));
     const right = Math.max(...members.map((n) => boxes.get(n.id)!.x + boxes.get(n.id)!.width));
-    const needed = subgraphTitleWidth(sg.label) - SUBGRAPH_PADDING * 2;
+    const needed = metrics.titleWidth(sg.label) - metrics.side * 2;
     if (right - left >= needed) continue;
     const widest = members.reduce((a, b) =>
       sizes.get(b.id)!.width > sizes.get(a.id)!.width ? b : a,
@@ -211,6 +218,7 @@ function runDagre(
     rankdir: DAGRE_RANK_DIR[ir.direction],
     nodesep: nodeSep,
     ranksep: rankSep,
+    edgesep: options.edgeSeparation ?? 20,
     marginx: margin,
     marginy: margin,
   });

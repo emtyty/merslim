@@ -397,7 +397,8 @@ Lines that merslim cannot read are reported in `warnings`, with their line numbe
 
 | Diagram | Gap |
 |---|---|
-| flowchart | `click` and `linkStyle` are not drawn |
+| all | Themes and other frontmatter or `%%{init}%%` settings, except `title` and `look` |
+| flowchart | `click`, `linkStyle` and edge settings (`e1@{ animate: true }`) are not drawn |
 | class | `namespace { ... }`: the classes are drawn, the frame is not |
 | state | Parallel regions (`--`) are drawn together, without a divider |
 | gantt | `excludes`/`todayMarker`/`tickInterval` accepted but not modeled |

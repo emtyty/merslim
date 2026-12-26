@@ -235,6 +235,6 @@ gitGraph
 ## Not drawn
 
 These give a warning, so leave them out: flowchart `click` and `linkStyle`,
-class `namespace` frames, parallel state regions (`--`). Mermaid themes and
-`%%{init}%%` settings other than `look` have no effect; use `--dark`, `classDef` and `style`.
+class `namespace` frames, parallel state regions (`--`), mermaid themes and
+any frontmatter or `%%{init}%%` setting other than `title` and `look`. For colors, use `--dark`, `classDef` and `style`.
 Diagram types not shown above are not supported.

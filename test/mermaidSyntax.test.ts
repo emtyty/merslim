@@ -89,8 +89,44 @@ describe('flowchart nodes', () => {
 
 describe('preamble', () => {
   it('accepts frontmatter and returns its title', async () => {
-    const r = await parseToIR('---\ntitle: Hello\nconfig:\n  theme: dark\n---\nflowchart LR\nA --> B');
+    const r = await parseToIR('---\ntitle: Hello\nconfig:\n  look: classic\n---\nflowchart LR\nA --> B');
     expect(r).toMatchObject({ ok: true, title: 'Hello', warnings: [] });
+  });
+
+  const warningsOf = async (source: string) => {
+    const r = await parseToIR(source);
+    if (!r.ok) throw new Error(r.error);
+    return r.warnings.map((w) => `${w.line}: ${w.message.match(/"(.*?)"/)?.[1]}`);
+  };
+
+  it('reports frontmatter settings that have no effect', async () => {
+    const source = '---\ntitle: T\ndisplayMode: compact\nconfig:\n  theme: base\n  look: sketch\n  themeVariables:\n    primaryColor: "#f00"\n---\nflowchart LR\nA --> B';
+    expect(await warningsOf(source)).toEqual(['3: displayMode', '5: theme', '7: themeVariables']);
+  });
+
+  it('reports init settings that have no effect', async () => {
+    expect(await warningsOf(`%%{init: {"theme": "base", 'look': 'sketch', "themeVariables": {"primaryColor": "#f00"}}}%%\nflowchart LR\nA --> B`)).toEqual([
+      '1: theme',
+      '1: themeVariables',
+    ]);
+    expect(await warningsOf('%%{init: {\n  "theme": "base",\n  "flowchart": {"curve": "basis"}\n}}%%\nflowchart LR\nA --> B')).toEqual(['2: theme', '3: flowchart']);
+    expect(await warningsOf('%%{wrap}%%\nsequenceDiagram\nA->>B: hi')).toEqual(['1: wrap']);
+  });
+
+  it('reads many directives, closed or not, in reasonable time', async () => {
+    const start = performance.now();
+    await parseToIR(`${'%%{wrap}%%\n'.repeat(20_000)}flowchart LR\nA --> B`);
+    await parseToIR(`flowchart LR\nA --> B\n${'%%{'.repeat(50_000)}`);
+    expect(performance.now() - start).toBeLessThan(3000);
+  });
+
+  it('reports a look that does not exist', async () => {
+    expect(await warningsOf('---\nconfig:\n  look: neo\n---\nflowchart LR\nA --> B')).toEqual(['3: neo']);
+  });
+
+  it('reports edge settings instead of drawing them as a node', async () => {
+    const r = await parseToIR('flowchart LR\nA e1@--> B\ne1@{ animate: true }');
+    expect(r).toMatchObject({ ok: true, ir: { nodes: [{ id: 'A' }, { id: 'B' }] }, warnings: [{ line: 3 }] });
   });
 
   it('puts the title in the IR when the type has one', async () => {
