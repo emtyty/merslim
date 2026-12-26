@@ -58,6 +58,12 @@ describe('merslim command', () => {
     [['render', '-', '--nope'], GOOD, 2],
     [['render', '-', '--look', 'technical'], GOOD, 0],
     [['render', '-', '--look', 'neon'], GOOD, 2],
+    [['render', '-', '--look', 'presentation', '--accent', '#0f4c81'], GOOD, 0],
+    [['render', '-', '--accent', 'nope'], GOOD, 2],
+    [['render', '-', '--look', 'presentation', '--highlight', 'b'], 'pie\n"a": 1\n"b": 2', 0],
+    [['render', '-', '--look', 'presentation', '--highlight', 'c', '--strict'], 'pie\n"a": 1\n"b": 2', 3],
+    [['render', '-', '--highlight', 'A --> B', '--highlight', 'C', '--strict'], 'flowchart LR\nA --> B --> C', 0],
+    [['render', '-', '--highlight', 'A --> B', '--highlight', 'X', '--strict'], 'flowchart LR\nA --> B --> C', 3],
     [['--help'], '', 0],
   ])('%j exits as documented', (args, input, status) => {
     expect(run(args, input).status).toBe(status);

@@ -292,7 +292,7 @@ describe.each(['constructor', 'toString', '__proto__', 'hasOwnProperty'])('a sou
     ['branch', `gitGraph\ncommit\nbranch ${w}\ncommit type: ${w}`],
     ['participant', `sequenceDiagram\n${w}->>B: x`],
   ])('as a %s is drawn', async (_name, source) => {
-    for (const look of ['default', 'sketch', 'technical'] as const) {
+    for (const look of ['default', 'sketch', 'technical', 'presentation'] as const) {
       for (const format of ['svg', 'ascii'] as const) {
         const r = await renderDiagram(source, { look, format });
         expect(r.ok, r.ok ? '' : r.error).toBe(true);

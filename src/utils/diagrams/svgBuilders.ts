@@ -42,7 +42,9 @@ import type {
   TimelineIR,
 } from './types';
 import { layoutFlowchart, routeFlowchartEdges } from './layout/dagreLayout';
-import { TECHNICAL_SHADES, TECHNICAL_TASKS, applyLook, type DiagramLook } from './look';
+import { TECHNICAL_SHADES, TECHNICAL_TASKS, applyLook, isRightAngled, type DiagramLook } from './look';
+import { emphasize, faded, focusOn, highlightList, resolveHighlight, sectionKey, type Emphasis, type Highlight } from './highlight';
+import { brandFor, brandText, sliceFills, withShadow, type Brand, type Swatch } from './presentation';
 import {
   EDGE_LABEL_FONT_SIZE,
   EDGE_LABEL_LINE_HEIGHT,
@@ -85,6 +87,8 @@ interface KindColors {
   accent: string;
   bodyBg: string;
   text: string;
+  /** Lines on top of the fill, where outlines have the color of the fill. */
+  detail?: string;
 }
 
 const LIGHT_KIND: Record<NodeKind, KindColors> = {
@@ -130,6 +134,10 @@ export interface PaletteCommon {
   subgraphBg: string;
   subgraphBorder: string;
   subgraphLabel: string;
+  /** Factor on the width of edges. Default: 1. */
+  edgeScale?: number;
+  /** Radius of the bends in right-angled edges. Default: 0. */
+  edgeRadius?: number;
 }
 const LIGHT_COMMON: PaletteCommon = {
   canvasBg: '#ffffff',
@@ -156,10 +164,40 @@ const DARK_COMMON: PaletteCommon = {
   subgraphLabel: '#94a3b8',
 };
 
-export function palette(dark: boolean) {
+interface Palette {
+  common: PaletteCommon;
+  byKind: Record<NodeKind, KindColors>;
+  /** Only for the `presentation` look. */
+  brand?: Brand;
+}
+
+export function palette({ dark = false, look, accent }: Pick<BuildOptions, 'dark' | 'look' | 'accent'>): Palette {
+  const common = dark ? DARK_COMMON : LIGHT_COMMON;
+  if (look !== 'presentation') return { common, byKind: dark ? DARK_KIND : LIGHT_KIND };
+  const brand = brandFor(accent, dark);
+  const solid = ({ fill, text, detail }: Swatch): KindColors => ({ border: fill, headerBg: fill, accent: fill, bodyBg: fill, text, detail });
+  const [main, second, third] = brand.tints.map(solid);
   return {
-    common: dark ? DARK_COMMON : LIGHT_COMMON,
-    byKind: dark ? DARK_KIND : LIGHT_KIND,
+    brand,
+    common: {
+      ...common,
+      edgeColor: dark ? '#94a3b8' : '#64748b',
+      edgeLabel: common.text,
+      edgeLabelBg: common.canvasBg,
+      border: brand.border,
+      subgraphBg: brand.soft.fill,
+      subgraphBorder: brand.border,
+      subgraphLabel: common.text,
+      edgeScale: 1.4,
+      edgeRadius: 8,
+    },
+    byKind: {
+      service: main, process: main, plain: main, icon: main,
+      database: second, queue: second, storage: second,
+      start: third, end: third, user: third, client: third,
+      external: solid(brand.neutral),
+      decision: solid(brand.highlight),
+    },
   };
 }
 
@@ -176,6 +214,12 @@ export interface BuildOptions {
   dark?: boolean;
   /** Drawing mode. Default: `default`. */
   look?: DiagramLook;
+  /** Brand color for the `presentation` look: hex, `rgb()` or a basic color
+   *  name. Anything else falls back to navy. */
+  accent?: string;
+  /** What to highlight: a label, a path (`A --> B`) or several of them, or
+   *  `none`. Default: the largest bar or slice in the `presentation` look. */
+  highlight?: Highlight;
   /** Edge paths from the layout, in edge order. Without them, edges run
    *  directly between the given node positions. */
   edgeRoutes?: (EdgeRoute | undefined)[];
@@ -209,7 +253,8 @@ export function buildFlowchartSvg(
   positions: Map<string, { x: number; y: number }>,
   options: BuildOptions = {}
 ): string {
-  const { common, byKind } = palette(options.dark ?? false);
+  const { common, byKind, brand } = palette(options);
+  const focus = focusOn(ir, options);
   const padding = options.padding ?? 40;
 
   const boxes = new Map<string, BBox>();
@@ -224,7 +269,7 @@ export function buildFlowchartSvg(
 
   const frames = computeSubgraphBoxes(ir, boxes);
 
-  const routes = options.edgeRoutes ?? routeFlowchartEdges(ir, boxes, frames, undefined, options.look === 'technical');
+  const routes = options.edgeRoutes ?? routeFlowchartEdges(ir, boxes, frames, undefined, isRightAngled(options.look));
   const drawn = ir.edges.map((e, i) => (e.kind === 'invisible' ? undefined : routes[i]));
 
   const { minX, minY, width, height } = canvasBounds([...boxes.values(), ...frames.values()], drawn, ir.edges, padding);
@@ -248,6 +293,7 @@ export function buildFlowchartSvg(
         width: e.kind === 'thick' ? 2.5 : 1.5,
         start: FLOW_MARKER[e.arrow?.source ?? 'none'],
         end: FLOW_MARKER[e.arrow?.target ?? 'arrow'],
+        emphasis: focus.line(i, e.source, e.target),
       })),
       common,
     ),
@@ -257,7 +303,8 @@ export function buildFlowchartSvg(
   for (const node of ir.nodes) {
     const box = boxes.get(node.id);
     if (!box) continue;
-    parts.push(buildFlowNode(node, box, applyStyle(byKind[node.kind], node.style), node.style));
+    const shape = buildFlowNode(node, box, applyStyle(byKind[node.kind], node.style), node.style);
+    parts.push(focus.show(brand ? withShadow(shape, options.dark ?? false) : shape, node.id));
   }
 
   parts.push('</svg>');
@@ -310,6 +357,7 @@ interface DrawnEdge {
   /** Short texts next to each end (cardinalities). */
   startText?: string;
   endText?: string;
+  emphasis?: Emphasis;
 }
 
 /** Text beside the line, just clear of the marker at that end. */
@@ -321,27 +369,51 @@ function endText(text: string | undefined, at: Point, next: Point, common: Palet
   return `<text x="${x}" y="${y}" text-anchor="${vertical ? 'start' : 'middle'}" font-size="11" fill="${common.edgeLabel}">${escXml(text)}</text>`;
 }
 
+/** Path through right-angled `points` with rounded bends; null for others. */
+function roundCorners(points: Point[], radius: number): string | null {
+  const n = (v: number) => Math.round(v * 100) / 100;
+  const stops = points.filter((p, i) => i === 0 || Math.hypot(p.x - points[i - 1].x, p.y - points[i - 1].y) > 0.01);
+  const lengths = stops.slice(1).map((p, i) => Math.hypot(p.x - stops[i].x, p.y - stops[i].y));
+  if (stops.length < 2 || stops.slice(1).some((p, i) => Math.min(Math.abs(p.x - stops[i].x), Math.abs(p.y - stops[i].y)) >= 1)) return null;
+  let d = `M ${n(stops[0].x)} ${n(stops[0].y)}`;
+  for (let i = 1; i < stops.length - 1; i++) {
+    const p = stops[i];
+    const towards = (q: Point, length: number) => {
+      const t = Math.min(radius, lengths[i - 1] / 2, lengths[i] / 2) / length;
+      return `${n(p.x + (q.x - p.x) * t)} ${n(p.y + (q.y - p.y) * t)}`;
+    };
+    d += ` L ${towards(stops[i - 1], lengths[i - 1])} Q ${n(p.x)} ${n(p.y)} ${towards(stops[i + 1], lengths[i])}`;
+  }
+  const last = stops[stops.length - 1];
+  return `${d} L ${n(last.x)} ${n(last.y)}`;
+}
+
 /** All lines first, then all labels, so no line crosses out a label. */
 function drawEdges(edges: DrawnEdge[], common: PaletteCommon): string {
   const lines: string[] = [];
   const labels: string[] = [];
-  for (const e of edges) {
+  // Faded ones first and paths last, so that nothing crosses over those.
+  const rank = (e: DrawnEdge) => (e.emphasis === 'faded' ? 0 : e.emphasis === 'onpath' ? 2 : 1);
+  for (const e of [...edges].sort((a, b) => rank(a) - rank(b))) {
     if (!e.route) continue;
-    const { d, points, label: at } = e.route;
+    const wrap = (markup: string) => emphasize(markup, e.emphasis);
+    const ink = e.emphasis && e.emphasis !== 'faded' ? common.text : common.edgeLabel;
+    const { points, label: at } = e.route;
+    const d = (common.edgeRadius && roundCorners(points, common.edgeRadius)) || e.route.d;
     const dash = e.dash ? ` stroke-dasharray="${e.dash}"` : '';
     const start = e.start ? ` marker-start="url(#${e.start})"` : '';
     const end = e.end ? ` marker-end="url(#${e.end})"` : '';
-    lines.push(`<path d="${d}" stroke="${common.edgeColor}" stroke-width="${e.width ?? 1.5}" fill="none"${dash}${start}${end}/>`);
-    labels.push(endText(e.startText, points[0], points[1], common));
-    labels.push(endText(e.endText, points[points.length - 1], points[points.length - 2], common));
+    lines.push(wrap(`<path d="${d}" stroke="${common.edgeColor}" stroke-width="${(e.width ?? 1.5) * (common.edgeScale ?? 1)}" fill="none"${dash}${start}${end}/>`));
+    labels.push(wrap(endText(e.startText, points[0], points[1], common)));
+    labels.push(wrap(endText(e.endText, points[points.length - 1], points[points.length - 2], common)));
     if (!e.label) continue;
     const text = edgeLabelLines(e.label);
     const { width, height } = edgeLabelSize(e.label);
     const y = at.y - ((text.length - 1) * EDGE_LABEL_LINE_HEIGHT) / 2 + 4;
-    labels.push(
+    labels.push(wrap(
       `<rect x="${at.x - width / 2}" y="${at.y - height / 2}" width="${width}" height="${height}" fill="${common.edgeLabelBg}" rx="3"/>` +
-        `<text x="${at.x}" y="${y}" text-anchor="middle" font-size="${EDGE_LABEL_FONT_SIZE}" font-weight="500" fill="${common.edgeLabel}">${text.length === 1 ? escXml(text[0]) : tspans(text, at.x, EDGE_LABEL_LINE_HEIGHT)}</text>`,
-    );
+        `<text x="${at.x}" y="${y}" text-anchor="middle" font-size="${EDGE_LABEL_FONT_SIZE}" font-weight="500" fill="${ink}">${text.length === 1 ? escXml(text[0]) : tspans(text, at.x, EDGE_LABEL_LINE_HEIGHT)}</text>`,
+    ));
   }
   return lines.join('') + labels.join('');
 }
@@ -374,13 +446,16 @@ function canvasBounds(
 
 function applyStyle(c: KindColors, style?: StyleIR): KindColors {
   if (!style) return c;
-  const stroke = style.stroke ?? c.border;
+  const text = style.color ?? (style.fill ? readableOn(style.fill) ?? c.text : c.text);
+  // Solid shapes have no outline of their own, so it follows the new fill.
+  const stroke = style.stroke ?? (c.detail && style.fill ? style.fill : c.border);
   return {
     ...c,
     border: escXml(stroke),
     accent: escXml(style.stroke ?? (style.fill ? stroke : c.accent)),
     bodyBg: escXml(style.fill ?? c.bodyBg),
-    text: escXml(style.color ?? (style.fill ? readableOn(style.fill) ?? c.text : c.text)),
+    text: escXml(text),
+    detail: c.detail && escXml(style.stroke ?? (style.fill ? text : c.detail)),
   };
 }
 
@@ -441,7 +516,7 @@ function buildFlowNode(node: NodeIR, box: BBox, c: KindColors, style?: StyleIR):
     const top = box.y;
     const bottom = box.y + box.height;
     const path = `M ${box.x} ${top + ry} A ${rx} ${ry} 0 0 0 ${box.x + box.width} ${top + ry} L ${box.x + box.width} ${bottom - ry} A ${rx} ${ry} 0 0 1 ${box.x} ${bottom - ry} Z`;
-    const ellipse = `<ellipse cx="${cx}" cy="${top + ry}" rx="${rx}" ry="${ry}" fill="${c.bodyBg}" stroke="${c.accent}" stroke-width="2"/>`;
+    const ellipse = `<ellipse cx="${cx}" cy="${top + ry}" rx="${rx}" ry="${ry}" fill="${c.bodyBg}" stroke="${c.detail ?? c.accent}" stroke-width="${c.detail ? 1.5 : 2}"/>`;
     const lines = wrapText(node.label, FLOW_WRAP.rect);
     return (
       `<path d="${path}" fill="${c.bodyBg}" stroke="${c.border}" ${outline(1)}/>` +
@@ -455,7 +530,7 @@ function buildFlowNode(node: NodeIR, box: BBox, c: KindColors, style?: StyleIR):
     const lines = wrapText(node.label, FLOW_WRAP.circle);
     return (
       `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${c.bodyBg}" stroke="${c.accent}" ${outline(2)}/>` +
-      (node.shape === 'double-circle' ? `<circle cx="${cx}" cy="${cy}" r="${r - 5}" fill="none" stroke="${c.accent}" stroke-width="1"/>` : '') +
+      (node.shape === 'double-circle' ? `<circle cx="${cx}" cy="${cy}" r="${r - 5}" fill="none" stroke="${c.detail ?? c.accent}" stroke-width="1"/>` : '') +
       `<text x="${cx}" y="${cy + 4 - (lines.length - 1) * 7}" text-anchor="middle" font-size="12" font-weight="600" fill="${c.text}">${tspans(lines, cx, 14)}</text>`
     );
   }
@@ -465,7 +540,7 @@ function buildFlowNode(node: NodeIR, box: BBox, c: KindColors, style?: StyleIR):
     const lines = wrapText(node.label, FLOW_WRAP.rect);
     return (
       `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" rx="8" fill="${c.bodyBg}" stroke="${c.accent}" ${outline(1)}/>` +
-      `<rect x="${box.x + 4}" y="${box.y + 4}" width="${box.width - 8}" height="${box.height - 8}" rx="5" fill="none" stroke="${c.border}" stroke-width="1"/>` +
+      `<rect x="${box.x + 4}" y="${box.y + 4}" width="${box.width - 8}" height="${box.height - 8}" rx="5" fill="none" stroke="${c.detail ?? c.border}" stroke-width="1"/>` +
       `<text x="${cx}" y="${cy + 5 - (lines.length - 1) * 8}" text-anchor="middle" font-size="13" font-weight="500" fill="${c.text}">${tspans(lines, cx, 16)}</text>`
     );
   }
@@ -505,7 +580,8 @@ export function buildStateSvg(
   positions: StateBuildPositions,
   options: BuildOptions = {}
 ): string {
-  const { common } = palette(options.dark ?? false);
+  const { common, brand } = palette(options);
+  const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
   const padding = options.padding ?? 40;
 
@@ -523,7 +599,7 @@ export function buildStateSvg(
 
   const flow = stateToFlowchart(ir);
   const frames = new Map([...boxes].filter(([id]) => !flow.nodes.some((node) => node.id === id)));
-  const routes = options.edgeRoutes ?? routeFlowchartEdges(flow, boxes, frames, undefined, options.look === 'technical');
+  const routes = options.edgeRoutes ?? routeFlowchartEdges(flow, boxes, frames, undefined, isRightAngled(options.look));
   const { minX, minY, width, height } = canvasBounds([...boxes.values()], routes, ir.transitions, padding);
 
   const parts: string[] = [];
@@ -535,31 +611,32 @@ export function buildStateSvg(
     if (s.kind !== 'composite') continue;
     const box = boxes.get(s.id);
     if (!box) continue;
+    const headerBg = brand?.tints[3].fill ?? (dark ? '#1e293b' : '#f1f5f9');
     parts.push(
-      `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" rx="14" fill="${dark ? 'rgba(15,23,42,0.5)' : '#ffffff'}"/>` +
-      `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="32" rx="14" fill="${dark ? '#1e293b' : '#f1f5f9'}"/>` +
-      `<rect x="${box.x}" y="${box.y + 18}" width="${box.width}" height="14" fill="${dark ? '#1e293b' : '#f1f5f9'}"/>` +
+      `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" rx="14" fill="${brand?.soft.fill ?? (dark ? 'rgba(15,23,42,0.5)' : '#ffffff')}"/>` +
+      `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="32" rx="14" fill="${headerBg}"/>` +
+      `<rect x="${box.x}" y="${box.y + 18}" width="${box.width}" height="14" fill="${headerBg}"/>` +
       `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" rx="14" fill="none" stroke="${common.border}" stroke-width="1.5"/>` +
       `<line x1="${box.x}" y1="${box.y + 32}" x2="${box.x + box.width}" y2="${box.y + 32}" stroke="${common.border}" stroke-width="1"/>` +
-      `<text x="${box.x + box.width / 2}" y="${box.y + 21}" text-anchor="middle" font-size="13" font-weight="600" fill="${common.text}">${escXml(s.label || s.id)}</text>`
+      `<text x="${box.x + box.width / 2}" y="${box.y + 21}" text-anchor="middle" font-size="13" font-weight="600" fill="${brand?.tints[3].text ?? common.text}">${escXml(s.label || s.id)}</text>`
     );
   }
 
-  parts.push(drawEdges(ir.transitions.map((t, i) => ({ route: routes[i], label: t.label, end: 'arr' })), common));
+  parts.push(drawEdges(ir.transitions.map((t, i) => ({ route: routes[i], label: t.label, end: 'arr', emphasis: focus.line(i, t.source, t.target) })), common));
 
   // Non-composite states
   for (const s of ir.states) {
     if (s.kind === 'composite') continue;
     const box = boxes.get(s.id);
     if (!box) continue;
-    parts.push(buildStateBox(s, box, common, dark));
+    parts.push(focus.show(buildStateBox(s, box, common, dark, brand), s.id));
   }
 
   parts.push('</svg>');
   return applyLook(parts.join(''), options.look);
 }
 
-function buildStateBox(s: StateNode, box: BBox, common: PaletteCommon, dark: boolean): string {
+function buildStateBox(s: StateNode, box: BBox, common: PaletteCommon, dark: boolean, brand?: Brand): string {
   if (s.kind === 'start' || s.kind === 'end') {
     const cx = box.x + box.width / 2;
     const cy = box.y + box.height / 2;
@@ -573,18 +650,20 @@ function buildStateBox(s: StateNode, box: BBox, common: PaletteCommon, dark: boo
   }
   const cx = box.x + box.width / 2;
   const cy = box.y + box.height / 2;
-  const fill = dark ? '#1e293b' : '#ffffff';
+  const colors = brand && (s.kind === 'choice' ? brand.highlight : brand.tints[0]);
+  const fill = colors?.fill ?? (dark ? '#1e293b' : '#ffffff');
+  const lift = (shape: string) => (brand ? withShadow(shape, dark) : shape);
   if (s.kind === 'choice') {
     const points = `${cx},${box.y} ${box.x + box.width},${cy} ${cx},${box.y + box.height} ${box.x},${cy}`;
-    return `<polygon points="${points}" fill="${fill}" stroke="${common.subtle}" stroke-width="1.5"/>`;
+    return lift(`<polygon points="${points}" fill="${fill}" stroke="${colors?.fill ?? common.subtle}" stroke-width="1.5"/>`);
   }
   if (s.kind === 'fork' || s.kind === 'join') {
     return `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" rx="3" fill="${dark ? '#e2e8f0' : '#0f172a'}"/>`;
   }
   const lines = wrapText(s.label || s.id, FLOW_WRAP.rect);
   return (
-    `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" rx="14" fill="${fill}" stroke="${common.border}" stroke-width="1.5"/>` +
-    `<text x="${cx}" y="${cy + 5 - (lines.length - 1) * 8}" text-anchor="middle" font-size="13" font-weight="500" fill="${common.text}">${lines.length === 1 ? escXml(lines[0]) : tspans(lines, cx, 16)}</text>`
+    lift(`<rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" rx="14" fill="${fill}" stroke="${colors?.fill ?? common.border}" stroke-width="1.5"/>`) +
+    `<text x="${cx}" y="${cy + 5 - (lines.length - 1) * 8}" text-anchor="middle" font-size="13" font-weight="500" fill="${colors?.text ?? common.text}">${lines.length === 1 ? escXml(lines[0]) : tspans(lines, cx, 16)}</text>`
   );
 }
 
@@ -634,7 +713,7 @@ export function stateToSvg(ir: StateDiagramIR, options: BuildOptions = {}): stri
   const flow = stateToFlowchart(ir);
   const horizontal = flow.direction === 'LR' || flow.direction === 'RL';
   const nodeSizes = new Map(ir.states.map((s) => [s.id, stateSize(s, horizontal)]));
-  const { nodePositions, edgeRoutes } = layoutFlowchart(flow, { rightAngles: options.look === 'technical', nodeSizes, nodeSeparation: 50, rankSeparation: 60 });
+  const { nodePositions, edgeRoutes } = layoutFlowchart(flow, { rightAngles: isRightAngled(options.look), nodeSizes, nodeSeparation: 50, rankSeparation: 60 });
   const boxes = new Map([...nodePositions].map(([id, pos]) => [id, { ...pos, ...nodeSizes.get(id)! }]));
   const topLevel = new Map([...computeSubgraphBoxes(flow, boxes), ...boxes]);
   return buildStateSvg(ir, { topLevel, children: new Map() }, { ...options, edgeRoutes });
@@ -647,13 +726,14 @@ export function buildClassSvg(
   positions: Map<string, { x: number; y: number; width: number; height: number }>,
   options: BuildOptions = {}
 ): string {
-  const { common } = palette(options.dark ?? false);
+  const { common, brand } = palette(options);
+  const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
   const padding = options.padding ?? 40;
 
   if (positions.size === 0) return svgOpen(0, 0, 100, 100, common.canvasBg) + '</svg>';
 
-  const routes = options.edgeRoutes ?? routeFlowchartEdges(classToFlowchart(ir), positions, new Map(), undefined, options.look === 'technical');
+  const routes = options.edgeRoutes ?? routeFlowchartEdges(classToFlowchart(ir), positions, new Map(), undefined, isRightAngled(options.look));
   const { minX, minY, width, height } = canvasBounds([...positions.values()], routes, ir.relations, padding);
 
   const parts: string[] = [];
@@ -680,6 +760,7 @@ export function buildClassSvg(
           end: flipped ? tail : head,
           startText: flipped ? rel.targetCardinality : rel.sourceCardinality,
           endText: flipped ? rel.sourceCardinality : rel.targetCardinality,
+          emphasis: focus.line(i, rel.source, rel.target),
         };
       }),
       common,
@@ -690,7 +771,7 @@ export function buildClassSvg(
   for (const cls of ir.classes) {
     const p = positions.get(cls.id);
     if (!p) continue;
-    parts.push(buildClassNode(cls, p, common, dark));
+    parts.push(focus.show(buildClassNode(cls, p, common, dark, brand), cls.id));
   }
 
   parts.push('</svg>');
@@ -743,14 +824,16 @@ function classSize(cls: ClassNode): { width: number; height: number } {
 /** One-call class diagram → SVG. */
 export function classToSvg(ir: ClassDiagramIR, options: BuildOptions = {}): string {
   const nodeSizes = new Map(ir.classes.map((c) => [c.id, classSize(c)]));
-  const { nodePositions, edgeRoutes } = layoutFlowchart(classToFlowchart(ir), { rightAngles: options.look === 'technical', nodeSizes, nodeSeparation: 50, rankSeparation: 70 });
+  const { nodePositions, edgeRoutes } = layoutFlowchart(classToFlowchart(ir), { rightAngles: isRightAngled(options.look), nodeSizes, nodeSeparation: 50, rankSeparation: 70 });
   const positions = new Map([...nodePositions].map(([id, pos]) => [id, { ...pos, ...nodeSizes.get(id)! }]));
   return buildClassSvg(ir, positions, { ...options, edgeRoutes });
 }
 
 const VIS_SYMBOL: Record<string, string> = { public: '+', private: '-', protected: '#', package: '~' };
 
-function buildClassNode(cls: ClassNode, p: { x: number; y: number; width: number; height: number }, common: PaletteCommon, dark: boolean): string {
+function buildClassNode(cls: ClassNode, p: { x: number; y: number; width: number; height: number }, common: PaletteCommon, dark: boolean, brand?: Brand): string {
+  const headerBg = brand?.tints[0].fill ?? (dark ? '#1e293b' : '#f1f5f9');
+  const card = `<rect width="${p.width}" height="${p.height}" rx="8" fill="${dark ? '#0f172a' : '#ffffff'}"/>`;
   const headerH = classHeaderHeight(cls);
   const rowH = 18;
   const attrs = cls.members.filter((m) => m.kind === 'attribute');
@@ -758,16 +841,16 @@ function buildClassNode(cls: ClassNode, p: { x: number; y: number; width: number
 
   const parts: string[] = [];
   parts.push(`<g transform="translate(${p.x},${p.y})">`);
-  parts.push(`<rect width="${p.width}" height="${p.height}" rx="8" fill="${dark ? '#0f172a' : '#ffffff'}"/>`);
-  parts.push(`<rect width="${p.width}" height="${headerH}" rx="8" fill="${dark ? '#1e293b' : '#f1f5f9'}"/>`);
-  parts.push(`<rect y="${headerH - 8}" width="${p.width}" height="8" fill="${dark ? '#1e293b' : '#f1f5f9'}"/>`);
+  parts.push(brand ? withShadow(card, dark) : card);
+  parts.push(`<rect width="${p.width}" height="${headerH}" rx="8" fill="${headerBg}"/>`);
+  parts.push(`<rect y="${headerH - 8}" width="${p.width}" height="8" fill="${headerBg}"/>`);
   // Outlined last, so the header does not cover the line.
   parts.push(`<rect width="${p.width}" height="${p.height}" rx="8" fill="none" stroke="${common.border}" stroke-width="1"/>`);
   parts.push(`<line x1="0" y1="${headerH}" x2="${p.width}" y2="${headerH}" stroke="${common.border}"/>`);
   if (cls.stereotype) {
-    parts.push(`<text x="${p.width / 2}" y="17" text-anchor="middle" font-size="10" font-style="italic" fill="${common.subtle}">«${escXml(cls.stereotype)}»</text>`);
+    parts.push(`<text x="${p.width / 2}" y="17" text-anchor="middle" font-size="10" font-style="italic" fill="${brand?.tints[0].text ?? common.subtle}">«${escXml(cls.stereotype)}»</text>`);
   }
-  parts.push(`<text x="${p.width / 2}" y="${headerH - 10}" text-anchor="middle" font-size="13" font-weight="600" fill="${common.text}">${escXml(cls.label)}</text>`);
+  parts.push(`<text x="${p.width / 2}" y="${headerH - 10}" text-anchor="middle" font-size="13" font-weight="600" fill="${brand?.tints[0].text ?? common.text}">${escXml(cls.label)}</text>`);
 
   let y = headerH + 14;
   for (const m of attrs) {
@@ -806,8 +889,10 @@ export function buildErSvg(
   positions: Map<string, { x: number; y: number; width: number; height: number }>,
   options: BuildOptions = {}
 ): string {
-  const { common } = palette(options.dark ?? false);
+  const { common, brand } = palette(options);
+  const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
+  const headerBg = brand?.tints[0].fill ?? (dark ? '#1e293b' : '#f8fafc');
   const padding = options.padding ?? 40;
   const HEADER_H = 34;
   const ROW_H = 26;
@@ -819,7 +904,7 @@ export function buildErSvg(
     ir.schema.tables.find((t) => t.name === table)?.columns.findIndex((c) => c.name === col) ?? -1;
   const byColumn = ir.schema.relations.map((r) => columnOf(r.fromTable, r.fromCol) >= 0 || columnOf(r.toTable, r.toCol) >= 0);
   const flow = erToFlowchart(ir);
-  const routes = (options.edgeRoutes ?? routeFlowchartEdges(flow, positions, new Map(), undefined, options.look === 'technical')).map((r, i) => (byColumn[i] ? undefined : r));
+  const routes = (options.edgeRoutes ?? routeFlowchartEdges(flow, positions, new Map(), undefined, isRightAngled(options.look))).map((r, i) => (byColumn[i] ? undefined : r));
   const { minX, minY, width, height } = canvasBounds([...positions.values()], routes, flow.edges, padding);
 
   const parts: string[] = [];
@@ -834,6 +919,7 @@ export function buildErSvg(
         dash: rel.identifying ? undefined : '5 4',
         start: rel.cardinality && ER_MARKER[rel.cardinality.from],
         end: rel.cardinality ? ER_MARKER[rel.cardinality.to] : 'arr',
+        emphasis: focus.line(i, rel.fromTable, rel.toTable),
       })),
       common,
     ),
@@ -862,27 +948,30 @@ export function buildErSvg(
     const c1x = goRight ? fx + cp : fx - cp;
     const c2x = goRight ? tx - cp : tx + cp;
     const d = options.look === 'technical' ? `H ${(fx + tx) / 2} V ${ty} H ${tx}` : `C ${c1x} ${fy}, ${c2x} ${ty}, ${tx} ${ty}`;
-    parts.push(`<path d="M ${fx} ${fy} ${d}" stroke="${common.edgeColor}" stroke-width="1.4" fill="none" stroke-dasharray="5 4" marker-end="url(#arr)"/>`);
+    const emphasis = focus.line(i, rel.fromTable, rel.toTable);
+    parts.push(emphasize(`<path d="M ${fx} ${fy} ${d}" stroke="${common.edgeColor}" stroke-width="${1.4 * (common.edgeScale ?? 1)}" fill="none" stroke-dasharray="5 4" marker-end="url(#arr)"/>`, emphasis));
     const lx = (fx + tx) / 2;
     const ly = (fy + ty) / 2 - 5;
     const labelText = fromColIdx >= 0 ? 'FK' : rel.fromCol;
     const labelLines = splitOnBr(labelText);
     const labelY = ly - (labelLines.length - 1) * 5;
-    parts.push(`<text x="${lx}" y="${labelY}" font-size="9" font-style="italic" fill="${common.subtle}" text-anchor="middle">${tspans(labelLines, lx, 10)}</text>`);
+    parts.push(emphasize(`<text x="${lx}" y="${labelY}" font-size="9" font-style="italic" fill="${common.subtle}" text-anchor="middle">${tspans(labelLines, lx, 10)}</text>`, emphasis));
   }
 
   // Tables
   for (const table of ir.schema.tables) {
     const p = positions.get(table.name);
     if (!p) continue;
+    const first = parts.length;
     parts.push(`<g transform="translate(${p.x},${p.y})">`);
-    parts.push(`<rect width="${p.width}" height="${p.height}" rx="8" fill="${dark ? '#0f172a' : '#ffffff'}"/>`);
-    parts.push(`<rect x="0.5" y="0.5" width="${p.width - 1}" height="${HEADER_H - 1}" rx="7.5" fill="${dark ? '#1e293b' : '#f8fafc'}"/>`);
-    if (table.columns.length) parts.push(`<rect y="${HEADER_H - 8}" x="0.5" width="${p.width - 1}" height="8" fill="${dark ? '#1e293b' : '#f8fafc'}"/>`);
+    const card = `<rect width="${p.width}" height="${p.height}" rx="8" fill="${dark ? '#0f172a' : '#ffffff'}"/>`;
+    parts.push(brand ? withShadow(card, dark) : card);
+    parts.push(`<rect x="0.5" y="0.5" width="${p.width - 1}" height="${HEADER_H - 1}" rx="7.5" fill="${headerBg}"/>`);
+    if (table.columns.length) parts.push(`<rect y="${HEADER_H - 8}" x="0.5" width="${p.width - 1}" height="8" fill="${headerBg}"/>`);
     // Outlined last, so the header does not cover the line.
     parts.push(`<rect width="${p.width}" height="${p.height}" rx="8" fill="none" stroke="${common.border}" stroke-width="1"/>`);
     if (table.columns.length) parts.push(`<line x1="0" y1="${HEADER_H}" x2="${p.width}" y2="${HEADER_H}" stroke="${common.border}"/>`);
-    parts.push(`<text x="12" y="${HEADER_H / 2 + 5}" font-family='${MONO_FAMILY}' font-size="12" font-weight="600" fill="${common.text}">${escXml(table.name)}</text>`);
+    parts.push(`<text x="12" y="${HEADER_H / 2 + 5}" font-family='${MONO_FAMILY}' font-size="12" font-weight="600" fill="${brand?.tints[0].text ?? common.text}">${escXml(table.name)}</text>`);
     for (let i = 0; i < table.columns.length; i++) {
       const col = table.columns[i];
       const rowY = HEADER_H + i * ROW_H;
@@ -890,13 +979,14 @@ export function buildErSvg(
       if (i > 0) {
         parts.push(`<line x1="8" y1="${rowY}" x2="${p.width - 8}" y2="${rowY}" stroke="${dark ? '#1e293b' : '#f1f5f9'}"/>`);
       }
-      const nameColor = col.isPK ? '#d97706' : col.isFK ? '#0284c7' : (dark ? '#cbd5e1' : '#475569');
+      const nameColor = brand && (col.isPK || col.isFK) ? brand.ink : col.isPK ? '#d97706' : col.isFK ? '#0284c7' : (dark ? '#cbd5e1' : '#475569');
       const marker = col.isPK ? '🔑' : col.isFK ? '↗' : '·';
       parts.push(`<text x="14" y="${textY}" font-size="10" fill="${nameColor}">${marker}</text>`);
       parts.push(`<text x="28" y="${textY}" font-family='${MONO_FAMILY}' font-size="11" font-weight="${col.isPK ? '600' : '400'}" fill="${nameColor}">${escXml(col.name)}</text>`);
       parts.push(`<text x="${p.width - 12}" y="${textY}" text-anchor="end" font-family='${MONO_FAMILY}' font-size="10" fill="${common.subtle}">${escXml(col.type)}</text>`);
     }
     parts.push('</g>');
+    parts.push(focus.show(parts.splice(first).join(''), table.name));
   }
 
   parts.push('</svg>');
@@ -942,7 +1032,7 @@ export function erToSvg(ir: ERDiagramIR, options: BuildOptions = {}): string {
       return [t.name, { width: Math.ceil(width), height: 34 + t.columns.length * 26 }];
     }),
   );
-  const { nodePositions, edgeRoutes } = layoutFlowchart(erToFlowchart(ir), { rightAngles: options.look === 'technical', nodeSizes, nodeSeparation: 50, rankSeparation: 90 });
+  const { nodePositions, edgeRoutes } = layoutFlowchart(erToFlowchart(ir), { rightAngles: isRightAngled(options.look), nodeSizes, nodeSeparation: 50, rankSeparation: 90 });
   const positions = new Map([...nodePositions].map(([id, pos]) => [id, { ...pos, ...nodeSizes.get(id)! }]));
   return buildErSvg(ir, positions, { ...options, edgeRoutes });
 }
@@ -954,7 +1044,8 @@ export function buildMindmapSvg(
   positions: Map<string, { x: number; y: number; width: number; height: number; depth: number }>,
   options: BuildOptions = {}
 ): string {
-  const { common } = palette(options.dark ?? false);
+  const { common, brand } = palette(options);
+  const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
   const padding = options.padding ?? 60;
 
@@ -990,13 +1081,13 @@ export function buildMindmapSvg(
       // Turn half way through the gap between the two columns.
       const turn = tx > fx ? (p.x + p.width + cp.x) / 2 : (p.x + cp.x + cp.width) / 2;
       const d = options.look === 'technical' ? `H ${turn} V ${ty} H ${tx}` : `C ${c1x} ${fy}, ${c2x} ${ty}, ${tx} ${ty}`;
-      parts.push(`<path d="M ${fx} ${fy} ${d}" stroke="${common.edgeColor}" stroke-width="1.5" fill="none"/>`);
+      parts.push(focus.show(`<path d="M ${fx} ${fy} ${d}" stroke="${common.edgeColor}" stroke-width="${1.5 * (common.edgeScale ?? 1)}" fill="none"/>`, c.id));
       collect(c);
     }
   };
   collect(ir.root);
 
-  const palettes = [
+  const palettes = brand?.tints.map((t) => ({ bg: t.fill, border: t.fill, text: t.text })) ?? [
     dark
       ? { bg: '#e2e8f0', border: '#f8fafc', text: '#0f172a' }
       : { bg: '#1e293b', border: '#0f172a', text: '#f8fafc' },
@@ -1024,15 +1115,16 @@ export function buildMindmapSvg(
     const c = palettes[Math.min(p.depth, palettes.length - 1)];
     const isRoot = p.depth === 0;
     const lines = wrapText(node.label, MINDMAP_WRAP);
+    const first = parts.length;
     const radius = node.shape === 'circle' ? Math.min(p.width, p.height) / 2 : node.shape === 'rounded' ? 999 : node.shape === 'square' ? 4 : 12;
     // Dark fills are translucent; back them so the connectors stay hidden.
     if (dark) parts.push(`<rect x="${p.x}" y="${p.y}" width="${p.width}" height="${p.height}" rx="${radius}" ry="${radius}" fill="${common.canvasBg}"/>`);
-    parts.push(
-      `<rect x="${p.x}" y="${p.y}" width="${p.width}" height="${p.height}" rx="${radius}" ry="${radius}" fill="${c.bg}" stroke="${c.border}" stroke-width="2"/>`
-    );
+    const shape = `<rect x="${p.x}" y="${p.y}" width="${p.width}" height="${p.height}" rx="${radius}" ry="${radius}" fill="${c.bg}" stroke="${c.border}" stroke-width="2"/>`;
+    parts.push(brand ? withShadow(shape, dark) : shape);
     parts.push(
       `<text x="${p.x + p.width / 2}" y="${p.y + p.height / 2 + 4 - (lines.length - 1) * 8}" text-anchor="middle" font-size="${isRoot ? 14 : 12}" font-weight="${isRoot ? 700 : 500}" fill="${c.text}">${lines.length === 1 ? escXml(lines[0]) : tspans(lines, p.x + p.width / 2, 16)}</text>`
     );
+    parts.push(focus.show(parts.splice(first).join(''), node.id));
     for (const child of node.children) renderNode(child);
   };
   renderNode(ir.root);
@@ -1102,7 +1194,8 @@ export function mindmapToSvg(ir: MindmapIR, options: BuildOptions = {}): string 
 // ── Gantt ────────────────────────────────────────────────────────────────
 
 export function buildGanttSvg(ir: GanttDiagramIR, options: BuildOptions = {}): string {
-  const { common } = palette(options.dark ?? false);
+  const { common, brand } = palette(options);
+  const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
   const padding = options.padding ?? 24;
   if (ir.tasks.length === 0) return svgOpen(0, 0, 200, 60, common.canvasBg) + '</svg>';
@@ -1150,6 +1243,11 @@ export function buildGanttSvg(ir: GanttDiagramIR, options: BuildOptions = {}): s
         milestone: { fill: '#ddd6fe', stroke: '#8b5cf6', text: '#4c1d95' },
       };
 
+  if (brand) {
+    const used = { default: brand.tints[0], active: brand.highlight, done: brand.tints[2], crit: brand.danger, milestone: brand.highlight };
+    for (const [status, s] of Object.entries(used)) colors[status] = { fill: s.fill, stroke: s.fill, text: s.text };
+  }
+
   const parts: string[] = [];
   parts.push(svgOpen(0, 0, width, height, common.canvasBg, ir.title || 'Gantt chart'));
   if (ir.title) {
@@ -1168,10 +1266,11 @@ export function buildGanttSvg(ir: GanttDiagramIR, options: BuildOptions = {}): s
 
   let cy = padding + titleH + headerH;
   for (const [section, tasks] of sections) {
-    parts.push(`<rect x="${padding}" y="${cy}" width="${labelW + chartW}" height="${sectionHeaderH}" fill="${dark ? '#1e293b' : '#f8fafc'}"/>`);
+    parts.push(`<rect x="${padding}" y="${cy}" width="${labelW + chartW}" height="${sectionHeaderH}" fill="${brand?.soft.fill ?? (dark ? '#1e293b' : '#f8fafc')}"/>`);
     parts.push(`<text x="${padding + 8}" y="${cy + 16}" font-size="11" font-weight="600" fill="${common.text}">${escXml(section)}</text>`);
     cy += sectionHeaderH;
     for (const t of tasks) {
+      const first = parts.length;
       const x1 = timeToX(new Date(t.start).getTime());
       const x2 = timeToX(new Date(t.end).getTime());
       const c = (options.look === 'technical' && TECHNICAL_TASKS[t.status]) || (colors[t.status] ?? colors.default);
@@ -1184,6 +1283,7 @@ export function buildGanttSvg(ir: GanttDiagramIR, options: BuildOptions = {}): s
         const w = Math.max(4, x2 - x1);
         parts.push(`<rect x="${x1}" y="${cy + 6}" width="${w}" height="${rowH - 12}" rx="4" fill="${c.fill}" stroke="${c.stroke}" stroke-width="1"/>`);
       }
+      parts.push(focus.show(parts.splice(first).join(''), t));
       cy += rowH;
     }
   }
@@ -1195,7 +1295,8 @@ export function buildGanttSvg(ir: GanttDiagramIR, options: BuildOptions = {}): s
 // ── Timeline ─────────────────────────────────────────────────────────────
 
 export function buildTimelineSvg(ir: TimelineIR, options: BuildOptions = {}): string {
-  const { common } = palette(options.dark ?? false);
+  const { common, brand } = palette(options);
+  const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
   const padding = options.padding ?? 24;
 
@@ -1226,7 +1327,7 @@ export function buildTimelineSvg(ir: TimelineIR, options: BuildOptions = {}): st
   for (const r of rows) height += r.type === 'section' ? sectionHeaderH : eventH;
   height += 20;
 
-  const sectionColors = ['#3b82f6', '#10b981', '#f59e0b', '#f43f5e', '#8b5cf6', '#06b6d4'];
+  const sectionColors = brand?.series ?? ['#3b82f6', '#10b981', '#f59e0b', '#f43f5e', '#8b5cf6', '#06b6d4'];
 
   const parts: string[] = [];
   parts.push(svgOpen(0, 0, width, height, common.canvasBg, ir.title || 'Timeline'));
@@ -1246,15 +1347,19 @@ export function buildTimelineSvg(ir: TimelineIR, options: BuildOptions = {}): st
     } else {
       const e = r.data as (typeof ir.events)[number];
       const color = sectionColors[Math.max(0, sectionIndex) % sectionColors.length];
+      const first = parts.length;
       // Period dot
       parts.push(`<circle cx="${lineX}" cy="${cy + eventH / 2}" r="6" fill="${color}" stroke="${common.canvasBg}" stroke-width="2"/>`);
       parts.push(`<text x="${lineX - 12}" y="${cy + eventH / 2 + 4}" text-anchor="end" font-size="11" font-weight="600" fill="${common.text}">${escXml(e.period)}</text>`);
       // Event card
-      parts.push(`<rect x="${eventBoxX}" y="${cy + 4}" width="${eventBoxW}" height="${eventH - 12}" rx="8" fill="${dark ? 'rgba(30,41,59,0.6)' : '#f8fafc'}" stroke="${color}" stroke-width="1"/>`);
+      const cardFill = brand?.soft.fill ?? (dark ? 'rgba(30,41,59,0.6)' : '#f8fafc');
+      const card = `<rect x="${eventBoxX}" y="${cy + 4}" width="${eventBoxW}" height="${eventH - 12}" rx="8" fill="${cardFill}" stroke="${brand ? cardFill : color}" stroke-width="1"/>`;
+      parts.push(brand ? withShadow(card, dark) : card);
       const lines = wrapText(e.text, 60);
       for (let i = 0; i < Math.min(lines.length, 3); i++) {
         parts.push(`<text x="${eventBoxX + 12}" y="${cy + 22 + i * 14}" font-size="11" fill="${common.text}">${escXml(lines[i])}</text>`);
       }
+      parts.push(focus.show(parts.splice(first).join(''), e));
       cy += eventH;
     }
   }
@@ -1271,7 +1376,7 @@ const PIE_PALETTE = [
 ];
 
 export function buildPieSvg(ir: PieChartIR, options: BuildOptions = {}): string {
-  const { common } = palette(options.dark ?? false);
+  const { common, brand } = palette(options);
   const padding = options.padding ?? 20;
   const titleH = ir.title ? 32 : 0;
   const legendW = 200;
@@ -1296,12 +1401,23 @@ export function buildPieSvg(ir: PieChartIR, options: BuildOptions = {}): string 
 
   // Slices
   const technical = options.look === 'technical';
-  const shades = technical ? TECHNICAL_SHADES : PIE_PALETTE;
+  const focus = focusOn(ir, options);
+  const wanted = highlightList(options.highlight);
+  const picked = wanted && resolveHighlight(ir, wanted).items;
+  const chosen = picked && ir.slices.flatMap((s, i) => (picked.has(s) ? [i] : []));
+  // Brand colors mark the slice by its fill; in others, the rest fades.
+  const step = (slice: PieChartIR['slices'][number], first: number) => {
+    if (!brand && !focus.keeps(slice)) parts.push(faded(parts.splice(first).join('')));
+  };
+  const shades = brand ? sliceFills(ir.slices.map((s) => s.value), brand, options.dark ?? false, chosen) : technical ? TECHNICAL_SHADES : PIE_PALETTE;
+  // A light gray slice would look faded itself.
+  const fillOf = (i: number) => (technical && chosen?.includes(i) ? (options.dark ? '#e5e5e5' : '#404040') : shades[i % shades.length]);
   let startAngle = -Math.PI / 2;
   ir.slices.forEach((slice, i) => {
+    const first = parts.length;
     const fraction = slice.value / total;
     const endAngle = startAngle + fraction * Math.PI * 2;
-    const fill = shades[i % shades.length];
+    const fill = fillOf(i);
     if (fraction >= 0.999) {
       parts.push(`<circle cx="${cx}" cy="${cy}" r="${radius}" fill="${fill}" stroke="${common.canvasBg}" stroke-width="2"/>`);
     } else {
@@ -1320,9 +1436,10 @@ export function buildPieSvg(ir: PieChartIR, options: BuildOptions = {}): string 
       const lx = cx + Math.cos(mid) * radius * 0.65;
       const ly = cy + Math.sin(mid) * radius * 0.65;
       parts.push(
-        `<text x="${lx}" y="${ly + 4}" text-anchor="middle" font-size="12" font-weight="600" fill="${technical ? readableOn(fill) : '#ffffff'}">${(fraction * 100).toFixed(1)}%</text>`
+        `<text x="${lx}" y="${ly + 4}" text-anchor="middle" font-size="12" font-weight="600" fill="${brand ? brandText(fill) : technical ? readableOn(fill) : '#ffffff'}">${(fraction * 100).toFixed(1)}%</text>`
       );
     }
+    step(slice, first);
     startAngle = endAngle;
   });
 
@@ -1330,11 +1447,13 @@ export function buildPieSvg(ir: PieChartIR, options: BuildOptions = {}): string 
   const legendX = cx + radius + 24;
   let legendY = padding + titleH + 16;
   ir.slices.forEach((slice, i) => {
-    const fill = shades[i % shades.length];
+    const fill = fillOf(i);
     const pct = ((slice.value / total) * 100).toFixed(1);
+    const first = parts.length;
     parts.push(`<rect x="${legendX}" y="${legendY - 10}" width="14" height="14" rx="2" fill="${fill}"/>`);
     parts.push(`<text x="${legendX + 22}" y="${legendY + 1}" font-size="12" fill="${common.text}">${escXml(slice.label)}</text>`);
     parts.push(`<text x="${legendX + 22}" y="${legendY + 16}" font-size="10" fill="${common.subtle}">${slice.value} · ${pct}%</text>`);
+    step(slice, first);
     legendY += 32;
   });
 
@@ -1345,7 +1464,8 @@ export function buildPieSvg(ir: PieChartIR, options: BuildOptions = {}): string 
 // ── Quadrant chart ───────────────────────────────────────────────────────
 
 export function buildQuadrantSvg(ir: QuadrantChartIR, options: BuildOptions = {}): string {
-  const { common } = palette(options.dark ?? false);
+  const { common, brand } = palette(options);
+  const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
   const padding = options.padding ?? 60;
   const titleH = ir.title ? 32 : 0;
@@ -1363,7 +1483,10 @@ export function buildQuadrantSvg(ir: QuadrantChartIR, options: BuildOptions = {}
   const x0 = leftPadding;
   const y0 = padding + titleH;
 
-  const tints = dark
+  // The top right is where things should be, so it is the strongest.
+  const tints = brand
+    ? { q1: brand.tints[3].fill, q2: `${brand.tints[3].fill}80`, q3: brand.soft.fill, q4: `${brand.tints[3].fill}80` }
+    : dark
     ? { q1: 'rgba(16,185,129,0.18)', q2: 'rgba(245,158,11,0.18)', q3: 'rgba(244,63,94,0.18)', q4: 'rgba(59,130,246,0.18)' }
     : { q1: '#10b98120', q2: '#f59e0b20', q3: '#ef444420', q4: '#3b82f620' };
 
@@ -1403,8 +1526,9 @@ export function buildQuadrantSvg(ir: QuadrantChartIR, options: BuildOptions = {}
   for (const p of ir.points) {
     const px = x0 + p.x * chartW;
     const py = y0 + (1 - p.y) * chartH; // y is inverted (1 = top)
-    parts.push(`<circle cx="${px}" cy="${py}" r="6" fill="#3b82f6" stroke="${common.canvasBg}" stroke-width="2"/>`);
-    parts.push(`<text x="${px}" y="${py - 12}" text-anchor="middle" font-size="11" font-weight="500" fill="${common.text}">${escXml(p.label)}</text>`);
+    const dot = `<circle cx="${px}" cy="${py}" r="6" fill="${brand?.ink ?? '#3b82f6'}" stroke="${common.canvasBg}" stroke-width="2"/>`;
+    const label = `<text x="${px}" y="${py - 12}" text-anchor="middle" font-size="11" font-weight="500" fill="${common.text}">${escXml(p.label)}</text>`;
+    parts.push(focus.show(dot + label, p));
   }
 
   parts.push('</svg>');
@@ -1414,7 +1538,8 @@ export function buildQuadrantSvg(ir: QuadrantChartIR, options: BuildOptions = {}
 // ── Journey ──────────────────────────────────────────────────────────────
 
 export function buildJourneySvg(ir: JourneyIR, options: BuildOptions = {}): string {
-  const { common } = palette(options.dark ?? false);
+  const { common, brand } = palette(options);
+  const focus = focusOn(ir, options);
   const padding = options.padding ?? 40;
   const titleH = ir.title ? 32 : 0;
   const SECTION_HEADER_H = 32;
@@ -1432,7 +1557,7 @@ export function buildJourneySvg(ir: JourneyIR, options: BuildOptions = {}): stri
   const width = padding * 2 + labelW + chartW;
   const height = totalH;
 
-  const sectionColors = ['#3b82f6', '#10b981', '#f59e0b', '#f43f5e', '#8b5cf6', '#06b6d4'];
+  const sectionColors = brand?.series ?? ['#3b82f6', '#10b981', '#f59e0b', '#f43f5e', '#8b5cf6', '#06b6d4'];
 
   const parts: string[] = [];
   parts.push(svgOpen(0, 0, width, height, common.canvasBg, ir.title || 'User journey'));
@@ -1455,6 +1580,7 @@ export function buildJourneySvg(ir: JourneyIR, options: BuildOptions = {}): stri
     parts.push(`<text x="${padding + 10}" y="${cy - 12}" font-size="12" font-weight="600" fill="${common.text}">${escXml(section.title)}</text>`);
 
     section.tasks.forEach((task) => {
+      const first = parts.length;
       // Task label on left
       parts.push(`<text x="${padding + 10}" y="${cy + TASK_H / 2 + 4}" font-size="12" fill="${common.text}">${escXml(task.label)}</text>`);
       // Score dot on the score axis
@@ -1464,12 +1590,13 @@ export function buildJourneySvg(ir: JourneyIR, options: BuildOptions = {}): stri
       // Connecting line (gray) under the dot
       parts.push(`<line x1="${chartX}" y1="${dotY}" x2="${chartX + chartW}" y2="${dotY}" stroke="${common.border}" stroke-dasharray="2 3"/>`);
       parts.push(`<circle cx="${dotX}" cy="${dotY}" r="8" fill="${color}" stroke="${common.canvasBg}" stroke-width="2"/>`);
-      parts.push(`<text x="${dotX}" y="${dotY + 3}" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">${task.score}</text>`);
+      parts.push(`<text x="${dotX}" y="${dotY + 3}" text-anchor="middle" font-size="10" font-weight="700" fill="${brand ? brandText(color) : '#ffffff'}">${task.score}</text>`);
       // Actors
       if (task.actors.length > 0) {
         const actorsText = task.actors.join(', ');
         parts.push(`<text x="${dotX + 14}" y="${dotY + 4}" font-size="10" fill="${common.subtle}">${escXml(actorsText)}</text>`);
       }
+      parts.push(focus.show(parts.splice(first).join(''), task));
       cy += TASK_H;
     });
     cy += SECTION_HEADER_H;
@@ -1508,7 +1635,8 @@ function archTint(icon: string | undefined, dark: boolean): { fill: string; bord
 }
 
 export function buildArchitectureSvg(ir: ArchitectureIR, options: BuildOptions = {}): string {
-  const { common } = palette(options.dark ?? false);
+  const { common, brand } = palette(options);
+  const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
   const padding = options.padding ?? 40;
 
@@ -1537,7 +1665,7 @@ export function buildArchitectureSvg(ir: ArchitectureIR, options: BuildOptions =
   const nodeSizes = new Map(
     ir.nodes.map((n) => [n.id, { width: Math.max(SERVICE_W, Math.ceil(estimateTextWidth(n.label, 12)) + 24), height: SERVICE_H }]),
   );
-  const { nodePositions, edgeRoutes } = layoutFlowchart(flow, { rightAngles: options.look === 'technical', nodeSizes, nodeSeparation: 40, rankSeparation: 70 });
+  const { nodePositions, edgeRoutes } = layoutFlowchart(flow, { rightAngles: isRightAngled(options.look), nodeSizes, nodeSeparation: 40, rankSeparation: 70 });
   const boxes = new Map([...nodePositions].map(([id, pos]) => [id, { ...pos, ...nodeSizes.get(id)! }]));
   const abs = new Map([...computeSubgraphBoxes(flow, boxes), ...boxes]);
   if (abs.size === 0) return svgOpen(0, 0, 100, 100, common.canvasBg) + '</svg>';
@@ -1554,7 +1682,7 @@ export function buildArchitectureSvg(ir: ArchitectureIR, options: BuildOptions =
     const n = ir.nodes.find((node) => node.id === id)!;
     const b = abs.get(id);
     if (!b) continue;
-    const tint = archTint(n.icon, dark);
+    const tint = brand ? { fill: common.subgraphBg, border: common.subgraphBorder } : archTint(n.icon, dark);
     parts.push(
       `<rect x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}" rx="12" fill="${tint.fill}" stroke="${tint.border}" stroke-width="1.5" stroke-dasharray="6 4"/>`
     );
@@ -1572,6 +1700,7 @@ export function buildArchitectureSvg(ir: ArchitectureIR, options: BuildOptions =
           label: e.label,
           start: flipped[i] ? atTarget : atSource,
           end: flipped[i] ? atSource : atTarget,
+          emphasis: focus.line(i, e.source, e.target),
         };
       }),
       common,
@@ -1583,17 +1712,20 @@ export function buildArchitectureSvg(ir: ArchitectureIR, options: BuildOptions =
     if (n.kind !== 'service') continue;
     const b = abs.get(n.id);
     if (!b) continue;
-    const tint = archTint(n.icon, dark);
-    parts.push(
-      `<rect x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}" rx="10" fill="${tint.fill}" stroke="${tint.border}" stroke-width="1.5"/>`
-    );
+    const first = parts.length;
+    const solid = brand?.tints[0];
+    const tint = solid ? { fill: solid.fill, border: solid.fill } : archTint(n.icon, dark);
+    const badge = brand?.tints[3] ?? { fill: tint.border, text: '#ffffff' };
+    const card = `<rect x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}" rx="10" fill="${tint.fill}" stroke="${tint.border}" stroke-width="1.5"/>`;
+    parts.push(brand ? withShadow(card, dark) : card);
     // Icon placeholder badge (top-center)
-    parts.push(`<circle cx="${b.x + b.width / 2}" cy="${b.y + 22}" r="14" fill="${tint.border}" opacity="0.85"/>`);
+    parts.push(`<circle cx="${b.x + b.width / 2}" cy="${b.y + 22}" r="14" fill="${badge.fill}" opacity="${brand ? 1 : 0.85}"/>`);
     if (n.icon) {
       const short = n.icon.split(':').pop()!.slice(0, 3).toUpperCase();
-      parts.push(`<text x="${b.x + b.width / 2}" y="${b.y + 26}" text-anchor="middle" font-size="9" font-weight="700" fill="#ffffff">${escXml(short)}</text>`);
+      parts.push(`<text x="${b.x + b.width / 2}" y="${b.y + 26}" text-anchor="middle" font-size="9" font-weight="700" fill="${badge.text}">${escXml(short)}</text>`);
     }
-    parts.push(`<text x="${b.x + b.width / 2}" y="${b.y + 56}" text-anchor="middle" font-size="12" font-weight="600" fill="${common.text}">${escXml(n.label)}</text>`);
+    parts.push(`<text x="${b.x + b.width / 2}" y="${b.y + 56}" text-anchor="middle" font-size="12" font-weight="600" fill="${solid?.text ?? common.text}">${escXml(n.label)}</text>`);
+    parts.push(focus.show(parts.splice(first).join(''), n.id));
   }
 
   parts.push('</svg>');
@@ -1613,7 +1745,7 @@ interface C4Style {
   dashed?: boolean;
 }
 
-function c4StyleFor(kind: C4ElementKind, dark: boolean): C4Style {
+function c4StyleFor(kind: C4ElementKind, dark: boolean, brand?: Brand): C4Style {
   const isExternal = kind.endsWith('-external');
   // Color tiers — Person, System, Container, Component
   const base = kind.startsWith('person')
@@ -1632,6 +1764,12 @@ function c4StyleFor(kind: C4ElementKind, dark: boolean): C4Style {
   else if (kind.endsWith('-queue')) shape = 'queue';
   else if (kind.endsWith('boundary')) shape = 'boundary';
   else if (kind === 'node') shape = 'node';
+
+  if (brand) {
+    const tier = kind.startsWith('person') ? 0 : kind.startsWith('system') ? 1 : kind.startsWith('container') ? 2 : 3;
+    const { fill, text, detail } = isExternal ? brand.neutral : brand.tints[tier];
+    return { fill, text, border: shape === 'cylinder' ? detail : fill, badge: fill, badgeText: text, shape, dashed: shape === 'boundary' || shape === 'node' };
+  }
 
   return {
     fill: isExternal ? (dark ? 'rgba(100, 116, 139, 0.4)' : '#999999') : base.fill,
@@ -1661,7 +1799,8 @@ function c4BadgeLabel(kind: C4ElementKind): string {
 }
 
 export function buildC4Svg(ir: C4IR, options: BuildOptions = {}): string {
-  const { common } = palette(options.dark ?? false);
+  const { common, brand } = palette(options);
+  const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
   const padding = options.padding ?? 40;
   const titleH = ir.title ? 32 : 0;
@@ -1694,7 +1833,7 @@ export function buildC4Svg(ir: C4IR, options: BuildOptions = {}): string {
     subgraphs: groups(undefined),
   };
   const nodeSizes = new Map(nonBoundary.map((e) => [e.id, { width: ELEM_W, height: ELEM_H }]));
-  const { nodePositions, edgeRoutes } = layoutFlowchart(flow, { rightAngles: options.look === 'technical', nodeSizes, rankSeparation: 70 });
+  const { nodePositions, edgeRoutes } = layoutFlowchart(flow, { rightAngles: isRightAngled(options.look), nodeSizes, rankSeparation: 70 });
   const positions = new Map([...nodePositions].map(([id, pos]) => [id, { ...pos, width: ELEM_W, height: ELEM_H }]));
   const frames = computeSubgraphBoxes(flow, positions);
   if (positions.size === 0) return svgOpen(0, 0, 100, 100, common.canvasBg) + '</svg>';
@@ -1718,26 +1857,27 @@ export function buildC4Svg(ir: C4IR, options: BuildOptions = {}): string {
     if (!p || !b) continue;
     const style = c4StyleFor(b.kind, dark);
     parts.push(
-      `<rect x="${p.x}" y="${p.y}" width="${p.width}" height="${p.height}" rx="8" fill="none" stroke="${dark ? '#64748b' : style.border}" stroke-width="1.5" stroke-dasharray="8 4"/>` +
+      `<rect x="${p.x}" y="${p.y}" width="${p.width}" height="${p.height}" rx="8" fill="none" stroke="${brand ? common.subgraphBorder : dark ? '#64748b' : style.border}" stroke-width="1.5" stroke-dasharray="8 4"/>` +
         `<text x="${p.x + 12}" y="${p.y + 22}" font-size="12" font-weight="700" fill="${common.text}">${escXml(b.label)}<tspan font-size="10" font-weight="400" font-style="italic" fill="${common.subtle}"> [${escXml(c4BadgeLabel(b.kind))}]</tspan></text>`,
     );
   }
 
-  parts.push(drawEdges(flow.edges.map((e, i) => ({ route: edgeRoutes[i], label: e.label, end: 'arr' })), common));
+  parts.push(drawEdges(flow.edges.map((e, i) => ({ route: edgeRoutes[i], label: e.label, end: 'arr', emphasis: focus.line(i, e.source, e.target) })), common));
 
   // Elements (non-boundaries)
   for (const el of nonBoundary) {
     const p = positions.get(el.id);
     if (!p) continue;
-    parts.push(buildC4Element(el, p, dark));
+    const element = buildC4Element(el, p, dark, brand);
+    parts.push(focus.show(brand ? withShadow(element, dark) : element, el.id));
   }
 
   parts.push('</svg>');
   return applyLook(parts.join(''), options.look);
 }
 
-function buildC4Element(el: C4Element, p: { x: number; y: number; width: number; height: number }, dark: boolean): string {
-  const style = c4StyleFor(el.kind, dark);
+function buildC4Element(el: C4Element, p: { x: number; y: number; width: number; height: number }, dark: boolean, brand?: Brand): string {
+  const style = c4StyleFor(el.kind, dark, brand);
   const cx = p.x + p.width / 2;
   const parts: string[] = [];
 
@@ -1793,7 +1933,8 @@ interface GitCommit {
 }
 
 export function buildGitGraphSvg(ir: GitGraphIR, options: BuildOptions = {}): string {
-  const { common } = palette(options.dark ?? false);
+  const { common, brand } = palette(options);
+  const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
   const padding = options.padding ?? 40;
   const titleH = ir.title ? 32 : 0;
@@ -1867,7 +2008,7 @@ export function buildGitGraphSvg(ir: GitGraphIR, options: BuildOptions = {}): st
   const width = padding * 2 + 90 + branchOrder.length * BRANCH_GAP + 200;
   const height = padding * 2 + titleH + 60 + commits.length * COMMIT_GAP;
 
-  const branchColors = ['#3b82f6', '#10b981', '#f59e0b', '#f43f5e', '#8b5cf6', '#06b6d4', '#ec4899'];
+  const branchColors = brand?.series ?? ['#3b82f6', '#10b981', '#f59e0b', '#f43f5e', '#8b5cf6', '#06b6d4', '#ec4899'];
   const branchColor = (b: string) => branchColors[(branchIdx.get(b) ?? 0) % branchColors.length];
 
   const parts: string[] = [];
@@ -1877,17 +2018,20 @@ export function buildGitGraphSvg(ir: GitGraphIR, options: BuildOptions = {}): st
   }
   // Branch labels at top
   for (const b of branchOrder) {
+    const first = parts.length;
     const x = branchX(b);
     const y = padding + titleH + 16;
     parts.push(`<text x="${x}" y="${y}" text-anchor="middle" font-size="11" font-weight="700" fill="${branchColor(b)}">${escXml(b)}</text>`);
     // Branch swim-line
     parts.push(`<line x1="${x}" y1="${y + 8}" x2="${x}" y2="${height - padding}" stroke="${branchColor(b)}" stroke-width="2" opacity="0.3"/>`);
+    parts.push(focus.show(parts.splice(first).join(''), b));
   }
 
   // Parent connections
   for (const c of commits) {
     const cp = commitPositions.get(c.id);
     if (!cp) continue;
+    const first = parts.length;
     for (const pid of c.parents) {
       const pp = commitPositions.get(pid);
       if (!pp) continue;
@@ -1901,12 +2045,14 @@ export function buildGitGraphSvg(ir: GitGraphIR, options: BuildOptions = {}): st
         parts.push(`<path d="M ${pp.x} ${pp.y} C ${pp.x} ${midY}, ${cp.x} ${midY}, ${cp.x} ${cp.y}" stroke="${stroke}" stroke-width="2" fill="none"/>`);
       }
     }
+    parts.push(focus.show(parts.splice(first).join(''), c.branch));
   }
 
   // Commit nodes
   for (const c of commits) {
     const cp = commitPositions.get(c.id);
     if (!cp) continue;
+    const first = parts.length;
     const color = branchColor(c.branch);
     const r = 9;
     if (c.type === 'REVERSE') {
@@ -1924,9 +2070,10 @@ export function buildGitGraphSvg(ir: GitGraphIR, options: BuildOptions = {}): st
     parts.push(`<text x="${labelX}" y="${cp.y + 4}" font-family='${MONO_FAMILY}' font-size="11" fill="${common.text}">${escXml(c.id)}</text>`);
     if (c.tag) {
       const tagX = labelX + c.id.length * 7 + 12;
-      parts.push(`<rect x="${tagX}" y="${cp.y - 8}" width="${c.tag.length * 6.5 + 12}" height="16" rx="3" fill="${color}" opacity="0.85"/>`);
-      parts.push(`<text x="${tagX + 6}" y="${cp.y + 4}" font-size="10" font-weight="700" fill="#ffffff">${escXml(c.tag)}</text>`);
+      parts.push(`<rect x="${tagX}" y="${cp.y - 8}" width="${c.tag.length * 6.5 + 12}" height="16" rx="3" fill="${color}" opacity="${brand ? 1 : 0.85}"/>`);
+      parts.push(`<text x="${tagX + 6}" y="${cp.y + 4}" font-size="10" font-weight="700" fill="${brand ? brandText(color) : '#ffffff'}">${escXml(c.tag)}</text>`);
     }
+    parts.push(focus.show(parts.splice(first).join(''), c.branch));
   }
 
   parts.push('</svg>');

@@ -5,7 +5,9 @@
 
 import { asciiFromIR } from './asciiSource';
 import { layoutFlowchart } from './layout/dagreLayout';
-import { applyLook, type DiagramLook } from './look';
+import { applyLook, isRightAngled, type DiagramLook } from './look';
+import { findLabel, highlightList, isNone, isPath, itemLabels, noPaths, notFound, resolveHighlight, type Highlight } from './highlight';
+import { parseAccent } from './presentation';
 import { parseToIR } from './parser';
 import { sequenceToSvg } from './sequenceSvg';
 import {
@@ -25,7 +27,7 @@ import {
   palette,
   stateToSvg,
 } from './svgBuilders';
-import { buildXYChartSvg } from './xyChart';
+import { buildXYChartSvg, xyChartLabels } from './xyChart';
 import type { DiagramIR, DiagramType, FlowchartIR, ParseWarning } from './types';
 
 export { classToSvg, erToSvg, mindmapToSvg, sequenceToSvg, stateToSvg };
@@ -34,13 +36,19 @@ export interface SvgOptions {
   dark?: boolean;
   /** Drawing mode. Default: what the source asks for, else `default`. */
   look?: DiagramLook;
+  /** Brand color for the `presentation` look: hex, `rgb()` or a basic color
+   *  name. Default: what the source asks for, else navy. */
+  accent?: string;
+  /** What to highlight: a label, a path (`A --> B`) or several of them, or `none`. Default: what the source
+   *  asks for, else the largest bar or slice in the `presentation` look. */
+  highlight?: Highlight;
   /** Outer canvas padding around the drawing. */
   padding?: number;
 }
 
 /** One-call flowchart → SVG. Internally runs dagre layout. */
 export function flowchartToSvg(ir: FlowchartIR, options: SvgOptions = {}): string {
-  const { nodePositions, edgeRoutes } = layoutFlowchart(ir, { rightAngles: options.look === 'technical' });
+  const { nodePositions, edgeRoutes } = layoutFlowchart(ir, { rightAngles: isRightAngled(options.look) });
   return buildFlowchartSvg(ir, nodePositions, { ...options, edgeRoutes });
 }
 
@@ -85,7 +93,7 @@ function withTitle(svg: string, title: string, dark: boolean, look?: DiagramLook
   const box = svg.match(/viewBox="(\S+) (\S+) (\S+) (\S+)" width="\S+" height="\S+"/);
   if (!box) return svg;
   const [x, y, w, h] = box.slice(1).map(Number);
-  const { common } = palette(dark);
+  const { common } = palette({ dark, look });
   const strip = 32;
   const heading = applyLook(
     `<rect x="${x}" y="${y - strip}" width="${w}" height="${strip + 1}" fill="${common.canvasBg}"/>` +
@@ -95,6 +103,20 @@ function withTitle(svg: string, title: string, dark: boolean, look?: DiagramLook
   return svg
     .replace(box[0], `viewBox="${x} ${y - strip} ${w} ${h + strip}" width="${w}" height="${h + strip}"`)
     .replace(/<\/svg>\s*$/, () => `${heading}</svg>`);
+}
+
+/** Labels that `highlight` can name in this diagram. */
+export function highlightLabels(ir: DiagramIR): string[] {
+  return ir.type === 'xychart' ? xyChartLabels(ir) : itemLabels(ir);
+}
+
+/** What in `highlight` names nothing in this diagram, as messages. The rest
+ *  is highlighted all the same. */
+export function highlightProblems(ir: DiagramIR, highlight: Highlight): string[] {
+  const wanted = highlightList(highlight) ?? [];
+  if (ir.type !== 'xychart') return resolveHighlight(ir, wanted).problems;
+  const labels = xyChartLabels(ir);
+  return wanted.filter((w) => findLabel(labels, w).length === 0 && !isNone(w)).map((w) => (isPath(w) ? noPaths(w) : notFound(w)));
 }
 
 export type RenderResult =
@@ -110,15 +132,25 @@ export async function renderDiagram(
 ): Promise<RenderResult> {
   const parsed = await parseToIR(source);
   if (!parsed.ok) return { ok: false, error: parsed.error };
-  const { type, ir, warnings, title, look } = parsed;
+  const { type, ir, warnings, title } = parsed;
+  const look = options.look ?? parsed.look;
+  const accent = options.accent ?? parsed.accent;
+  if (accent !== undefined && !parseAccent(accent)) return { ok: false, error: `Unknown accent color "${accent}"` };
+  const highlight = options.highlight ?? parsed.highlight;
+  if (highlight !== undefined && options.format !== 'ascii') {
+    // Options have no line of their own.
+    const at = options.highlight === undefined ? source.split(/\r\n?|\n/).findIndex((l) => /\bhighlight["']?\s*:/.test(l)) : 0;
+    for (const message of highlightProblems(ir, highlight)) warnings.push({ line: Math.max(0, at) + 1, message });
+    warnings.sort((a, b) => a.line - b.line);
+  }
   try {
     let output: string;
     if (options.format === 'ascii') {
       const text = asciiFromIR(ir) ?? '';
       output = title ? `${title}\n\n${text}` : text;
     } else {
-      output = svgFromIR(ir, { ...options, look: options.look ?? look });
-      if (title) output = withTitle(output, title, options.dark ?? false, options.look ?? look);
+      output = svgFromIR(ir, { ...options, look, accent, highlight });
+      if (title) output = withTitle(output, title, options.dark ?? false, look);
     }
     return { ok: true, type, output, warnings };
   } catch (err) {

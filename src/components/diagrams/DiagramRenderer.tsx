@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useMemo,
   useState,
   lazy,
   Suspense,
@@ -36,6 +37,12 @@ interface DiagramRendererProps {
   dark?: boolean;
   /** Drawing mode. Default: what the source asks for, else `default`. */
   look?: DiagramLook;
+  /** Brand color for the `presentation` look: hex, `rgb()` or a basic color
+   *  name. Default: what the source asks for, else navy. */
+  accent?: string;
+  /** What to highlight: a label, a path (`A --> B`) or several of them, or `none`. Default: what the source
+   *  asks for, else the largest. */
+  highlight?: string | string[];
   /** Ref to populate with a RendererHandle so the export toolbar can grab the SVG. */
   handleRef?: RefObject<RendererHandle | null>;
   /** Optional `onError` for parse / render failures. */
@@ -49,7 +56,7 @@ interface DiagramRendererProps {
  * Every diagram type the registry knows about renders natively — there is
  * no mermaid fallback. Unrecognized sources surface a clear error.
  */
-export default function DiagramRenderer({ source, dark, look, handleRef, onError }: DiagramRendererProps) {
+export default function DiagramRenderer({ source, dark, look, accent, highlight, handleRef, onError }: DiagramRendererProps) {
   const [parsed, setParsed] = useState<ParseResult | null>(null);
 
   useEffect(() => {
@@ -64,6 +71,10 @@ export default function DiagramRenderer({ source, dark, look, handleRef, onError
       cancelled = true;
     };
   }, [source, onError]);
+
+  // A list written in JSX is a new one on every render; don't redraw for that.
+  const highlightKey = JSON.stringify(highlight);
+  const chosen = useMemo<typeof highlight>(() => highlightKey && JSON.parse(highlightKey), [highlightKey]);
 
   if (!parsed) {
     return <div className="my-4 text-slate-400 text-xs italic">Parsing diagram…</div>;
@@ -90,7 +101,7 @@ export default function DiagramRenderer({ source, dark, look, handleRef, onError
   const Component = lazyRenderer;
   return (
     <Suspense fallback={<div className="my-4 text-slate-400 text-xs italic">Loading renderer…</div>}>
-      <Component ir={ir} dark={dark} look={look ?? parsed.look} handleRef={handleRef} />
+      <Component ir={ir} dark={dark} look={look ?? parsed.look} accent={accent ?? parsed.accent} highlight={chosen ?? parsed.highlight} handleRef={handleRef} />
     </Suspense>
   );
 }

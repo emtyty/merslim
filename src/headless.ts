@@ -19,6 +19,8 @@ export {
   renderDiagram,
   sourceToSvg,
   svgFromIR,
+  highlightLabels,
+  highlightProblems,
   flowchartToSvg,
   sequenceToSvg,
   classToSvg,
@@ -26,7 +28,9 @@ export {
   erToSvg,
   mindmapToSvg,
 } from './utils/diagrams/convenience';
+export type { Highlight } from './utils/diagrams/highlight';
 export { DIAGRAM_LOOKS } from './utils/diagrams/look';
+export { DEFAULT_ACCENT } from './utils/diagrams/presentation';
 export type { RenderResult, SvgOptions } from './utils/diagrams/convenience';
 export {
   buildFlowchartSvg,

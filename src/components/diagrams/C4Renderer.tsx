@@ -5,11 +5,11 @@ import { buildC4Svg, svgStringToElement } from '../../utils/diagrams/svgBuilders
 
 type C4RendererProps = RendererProps<'c4'>;
 
-export default function C4Renderer({ ir, dark = false, look, handleRef }: C4RendererProps) {
+export default function C4Renderer({ ir, dark = false, look, accent, highlight, handleRef }: C4RendererProps) {
   const theme = getDiagramTheme(dark);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const svg = useMemo(() => buildC4Svg(ir, { dark, look }), [ir, dark, look]);
+  const svg = useMemo(() => buildC4Svg(ir, { dark, look, accent, highlight }), [ir, dark, look, accent, highlight]);
 
   useEffect(() => {
     if (!handleRef) return;

@@ -71,8 +71,37 @@ nav {
 
 .looks {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 4px;
+}
+.accent {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text);
+}
+.highlight { display: flex; flex-wrap: wrap; gap: 6px; }
+.highlight .accent { width: 100%; gap: 6px; }
+.highlight select { max-width: 60%; }
+.highlight input {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+}
+.chip {
+  font-size: 12px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  cursor: pointer;
 }
 .looks .nav-btn { text-align: center; text-transform: capitalize; }
 

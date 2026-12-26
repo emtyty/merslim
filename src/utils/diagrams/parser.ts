@@ -7,6 +7,7 @@
 // Flowcharts live in ./flowchartParser.ts, XY charts in ./xyChartParser.ts.
 
 import { parseLook, type DiagramLook } from './look';
+import { parseAccent } from './presentation';
 import { parseFlowchart } from './flowchartParser';
 import { parseXYChart } from './xyChartParser';
 import { decodeEntities, noWarn, quoteSource, stripQuotes, own, warnUnknown, type Warn } from './parserShared';
@@ -95,7 +96,7 @@ export async function detectDiagramType(source: string): Promise<RecognizedDiagr
 
 /** Blank out the BOM, `--- frontmatter ---` and `%%{init}%%` blocks. Lines are
  *  emptied rather than removed so warnings keep their line numbers. */
-function blankPreamble(source: string, warn: Warn = noWarn): { text: string; title?: string; look?: DiagramLook } {
+function blankPreamble(source: string, warn: Warn = noWarn): { text: string; title?: string; look?: DiagramLook; accent?: string; highlight?: string | string[] } {
   let text = source.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
   const blank = (part: string) => part.replace(/[^\n]+/g, '');
   let title: string | undefined;
@@ -104,6 +105,14 @@ function blankPreamble(source: string, warn: Warn = noWarn): { text: string; tit
     const known = parseLook(name);
     if (known) look = known;
     else warn(line, `Look "${name}" is not supported and was ignored`);
+  };
+
+  let accent: string | undefined;
+  let highlight: string | string[] | undefined;
+  const readAccent = (color: string, line: number) => {
+    const known = parseAccent(color);
+    if (known) accent = known;
+    else warn(line, `Accent "${color}" is not a color and was ignored`);
   };
 
   const lines = text.split('\n');
@@ -117,6 +126,11 @@ function blankPreamble(source: string, warn: Warn = noWarn): { text: string; tit
         if (m) title = stripQuotes(m[1].trim());
         const l = lines[i].match(/^\s*look:\s*["']?(\w+)/);
         if (l) readLook(l[1], i);
+        // An unquoted `#` starts a comment in YAML, but the intent is clear.
+        const a = lines[i].match(/^\s+accent:\s*(?:"([^"]*)"|'([^']*)'|(\S.*))/);
+        if (a) readAccent((a[1] ?? a[2] ?? a[3]).trim(), i);
+        const h = lines[i].match(/^\s+highlight:(?=\s|$)(.*)/);
+        if (h) highlight = readHighlight(h[1], lines.slice(i + 1, close));
         lines[i] = '';
       }
       text = lines.join('\n');
@@ -132,22 +146,58 @@ function blankPreamble(source: string, warn: Warn = noWarn): { text: string; tit
       warnDirective(part, line, warn);
       const l = part.match(/["']?\blook["']?\s*:\s*["'](\w+)/);
       if (l) readLook(l[1], line);
+      const a = part.match(/["']?\baccent["']?\s*:\s*["']([^"'\n]*)/);
+      if (a) readAccent(a[1].trim(), line);
+      const h = part.match(/\bhighlight["']?\s*:\s*(?:"([^"\n]*)"|'([^'\n]*)'|([\d.-]+)|\[)/);
+      if (h) {
+        const value = h[1] ?? h[2] ?? h[3];
+        highlight = value === undefined ? listItems(part.slice(h.index! + h[0].length)) : value.trim() || undefined;
+      }
       return blank(part);
     }) + text.slice(end);
   }
   // The line patterns below backtrack over whitespace, so cap it. Indentation
   // is kept: it carries the levels of a mindmap.
   text = text.replace(/(?<=\S)[^\S\n]{9,}/g, ' ');
-  return { text, title, look };
+  return { text, title, look, accent, highlight };
+}
+
+/** Entries of a `[a, "b"]` list, from past its opening bracket. */
+function listItems(text: string): string[] | undefined {
+  const items: string[] = [];
+  for (const m of text.matchAll(/"([^"]*)"|'([^']*)'|\]|[^\s,\]"'][^,\]\n]*/g)) {
+    if (m[0] === ']') break;
+    items.push((m[1] ?? m[2] ?? m[0]).trim());
+  }
+  return items.length > 0 ? items : undefined;
+}
+
+/** A YAML value: one text, or a list in either notation. `below` are the lines after it. */
+function readHighlight(value: string, below: string[]): string | string[] | undefined {
+  const scalar = (text: string) => {
+    const quoted = text.trim().match(/^(?:"([^"]*)"|'([^']*)')/);
+    return (quoted ? quoted[1] ?? quoted[2] : text.replace(/(?:^|\s)#.*$/, '')).trim();
+  };
+  if (value.trim().startsWith('[')) return listItems([value.trim().slice(1), ...below].join('\n'));
+  const one = scalar(value);
+  if (one) return one;
+  const items: string[] = [];
+  for (const line of below) {
+    const item = line.match(/^\s*-\s(.*)/);
+    if (item) items.push(scalar(item[1]));
+    else if (line.trim() && !line.trim().startsWith('#')) break;
+  }
+  const named = items.filter(Boolean);
+  return named.length > 0 ? named : undefined;
 }
 
 function warnSetting(warn: Warn, line: number, name: string, value = ''): void {
   if (name === 'theme' && /^\s*["']?default\b/.test(value)) return;
-  if (name !== 'look') warn(line, `Setting "${name}" is not supported and was ignored`);
+  if (!['look', 'accent', 'highlight'].includes(name)) warn(line, `Setting "${name}" is not supported and was ignored`);
 }
 
 /** Report the frontmatter settings that change nothing: every top-level key
- *  but `title`, and every direct child of `config` but `look`. */
+ *  but `title`, and every direct child of `config` but `look`, `accent` and `highlight`. */
 function warnFrontmatter(lines: string[], from: number, to: number, warn: Warn): void {
   let inConfig = false;
   let childIndent = 0;
@@ -251,12 +301,12 @@ export async function parseToIR(source: string): Promise<ParseResult> {
   try {
     const warnings: ParseWarning[] = [];
     const warn: Warn = (line, message) => warnings.push({ line: line + 1, message });
-    const { text, title, look } = blankPreamble(source, warn);
+    const { text, title, look, accent, highlight } = blankPreamble(source, warn);
     const ir: DiagramIR = PARSERS[type](text, warn);
     if (isEmptyIR(ir)) warnings.push({ line: 1, message: 'The diagram is empty: nothing to draw was found' });
     warnings.sort((a, b) => a.line - b.line);
 
-    const result: ParseResult = { ok: true, type, ir, warnings, ...(look && { look }) };
+    const result: ParseResult = { ok: true, type, ir, warnings, ...(look && { look }), ...(accent && { accent }), ...(highlight && { highlight }) };
     if (title) {
       if (TITLED_TYPES.has(type)) (ir as { title?: string }).title ??= title;
       else result.title = title;

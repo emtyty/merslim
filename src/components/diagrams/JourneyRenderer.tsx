@@ -5,11 +5,11 @@ import { buildJourneySvg, svgStringToElement } from '../../utils/diagrams/svgBui
 
 type JourneyRendererProps = RendererProps<'journey'>;
 
-export default function JourneyRenderer({ ir, dark = false, look, handleRef }: JourneyRendererProps) {
+export default function JourneyRenderer({ ir, dark = false, look, accent, highlight, handleRef }: JourneyRendererProps) {
   const theme = getDiagramTheme(dark);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const svg = useMemo(() => buildJourneySvg(ir, { dark, look }), [ir, dark, look]);
+  const svg = useMemo(() => buildJourneySvg(ir, { dark, look, accent, highlight }), [ir, dark, look, accent, highlight]);
 
   useEffect(() => {
     if (!handleRef) return;

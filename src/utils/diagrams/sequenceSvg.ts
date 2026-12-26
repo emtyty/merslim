@@ -5,6 +5,8 @@
 
 import { applyLook } from './look';
 import { estimateTextWidth, wrapText } from './layout/flowchartGeometry';
+import { focusOn } from './highlight';
+import { withShadow } from './presentation';
 import { arrowDef, escXml, palette, svgOpen, tspans, type BuildOptions } from './svgBuilders';
 import type { SequenceIR, SequenceMessage, SequenceNote } from './types';
 
@@ -35,16 +37,19 @@ function textAt(b: Block, x: number, y: number, attrs: string, lineHeight = LINE
 export function sequenceToSvg(ir: SequenceIR, options: BuildOptions = {}): string {
   const dark = options.dark ?? false;
   const padding = options.padding ?? 32;
-  const { common } = palette(dark);
+  const { common, brand } = palette(options);
+  const focus = focusOn(ir, options);
   const c = {
     line: dark ? '#94a3b8' : '#64748b',
-    life: dark ? '#475569' : '#cbd5e1',
-    head: dark ? '#1e293b' : '#f1f5f9',
+    life: brand?.border ?? (dark ? '#475569' : '#cbd5e1'),
+    head: brand?.tints[0].fill ?? (dark ? '#1e293b' : '#f1f5f9'),
+    headBorder: brand?.tints[0].fill ?? (dark ? '#475569' : '#cbd5e1'),
+    headText: brand?.tints[0].text ?? common.text,
     label: dark ? '#cbd5e1' : '#334155',
-    noteFill: dark ? '#451a03' : '#fef3c7',
-    noteBorder: dark ? '#92400e' : '#fcd34d',
-    noteText: dark ? '#fde68a' : '#78350f',
-    tab: dark ? '#334155' : '#e2e8f0',
+    noteFill: brand?.softHighlight.fill ?? (dark ? '#451a03' : '#fef3c7'),
+    noteBorder: brand?.softHighlight.fill ?? (dark ? '#92400e' : '#fcd34d'),
+    noteText: brand?.softHighlight.text ?? (dark ? '#fde68a' : '#78350f'),
+    tab: brand?.tints[3].fill ?? (dark ? '#334155' : '#e2e8f0'),
   };
   if (ir.participants.length === 0) return svgOpen(0, 0, 100, 100, common.canvasBg) + '</svg>';
 
@@ -140,7 +145,7 @@ export function sequenceToSvg(ir: SequenceIR, options: BuildOptions = {}): strin
     const dash = msg.arrow === 'reply' ? ' stroke-dasharray="5 4"' : msg.arrow === 'async' ? ' stroke-dasharray="8 3"' : '';
     const head = msg.arrow === 'cross' ? 'seq-cross' : msg.arrow === 'async' ? 'seq-open' : 'arr';
     const attrs =
-      `stroke="${c.line}" stroke-width="1.4" fill="none"${dash}` +
+      `stroke="${c.line}" stroke-width="${1.4 * (common.edgeScale ?? 1)}" fill="none"${dash}` +
       `${msg.bidirectional ? ` marker-start="url(#${head})"` : ''} marker-end="url(#${head})"`;
     const text = `font-size="${FONT}" font-weight="500" fill="${c.label}"`;
 
@@ -229,12 +234,15 @@ export function sequenceToSvg(ir: SequenceIR, options: BuildOptions = {}): strin
   let y = headTop + headH + 8;
   ir.steps.forEach((step, i) => {
     stepY[i] = y;
+    const first = messages.length;
     switch (step.kind) {
       case 'message':
         y = drawMessage(step, i, y);
+        messages.push(focus.show(messages.splice(first).join(''), step.from, step.to));
         break;
       case 'note':
         y = drawNote(step, i, y);
+        messages.push(focus.show(messages.splice(first).join(''), ...step.participants));
         break;
       case 'block-start': {
         const label = block(step.label, 60);
@@ -278,9 +286,9 @@ export function sequenceToSvg(ir: SequenceIR, options: BuildOptions = {}): strin
   if (title) {
     parts.push(textAt(title, (minX + maxX) / 2, 14, `text-anchor="middle" font-size="15" font-weight="600" fill="${common.text}"`, 20));
   }
-  for (const x of xs) {
-    parts.push(`<line x1="${x}" x2="${x}" y1="${headTop + headH}" y2="${footTop}" stroke="${c.life}" stroke-width="1" stroke-dasharray="4 4"/>`);
-  }
+  xs.forEach((x, i) => {
+    parts.push(focus.show(`<line x1="${x}" x2="${x}" y1="${headTop + headH}" y2="${footTop}" stroke="${c.life}" stroke-width="1" stroke-dasharray="4 4"/>`, ir.participants[i].id));
+  });
   // Frames close inside out; paint the outer ones first.
   parts.push(...frames.reverse());
   activations.forEach((a, i) => {
@@ -288,16 +296,18 @@ export function sequenceToSvg(ir: SequenceIR, options: BuildOptions = {}): strin
     if (p === undefined || stepY[a.from] === undefined) return;
     const x = xs[p] - BAR_W / 2 + (depthOf[i] * BAR_W) / 2;
     const h = Math.max(12, (stepY[a.to] ?? stepY[a.from]) - stepY[a.from]);
-    parts.push(`<rect x="${x}" y="${stepY[a.from]}" width="${BAR_W}" height="${h}" rx="2" fill="${c.tab}" stroke="${c.line}" stroke-width="1"/>`);
+    parts.push(focus.show(`<rect x="${x}" y="${stepY[a.from]}" width="${BAR_W}" height="${h}" rx="2" fill="${c.tab}" stroke="${c.line}" stroke-width="1"/>`, a.participant));
   });
   parts.push(...frameLabels, ...messages);
   for (const top of [headTop, footTop]) {
-    ir.participants.forEach((_, i) => {
+    ir.participants.forEach((p, i) => {
       const lines = heads[i].text.length;
-      parts.push(
-        `<rect x="${xs[i] - headW[i] / 2}" y="${top}" width="${headW[i]}" height="${headH}" rx="6" fill="${c.head}" stroke="${c.life}" stroke-width="1"/>` +
-          textAt(heads[i], xs[i], top + headH / 2 + 4 - ((lines - 1) * HEAD_LINE_H) / 2, `text-anchor="middle" font-size="12" font-weight="600" fill="${common.text}"`, HEAD_LINE_H),
-      );
+      const head = `<rect x="${xs[i] - headW[i] / 2}" y="${top}" width="${headW[i]}" height="${headH}" rx="6" fill="${c.head}" stroke="${c.headBorder}" stroke-width="1"/>`;
+      parts.push(focus.show(
+        (brand ? withShadow(head, dark) : head) +
+          textAt(heads[i], xs[i], top + headH / 2 + 4 - ((lines - 1) * HEAD_LINE_H) / 2, `text-anchor="middle" font-size="12" font-weight="600" fill="${c.headText}"`, HEAD_LINE_H),
+        p.id,
+      ));
     });
   }
   parts.push('</svg>');

@@ -8,6 +8,7 @@
 // at runtime — registry consumers just shuttle data, not JSX. Renderer
 // implementations live alongside the React tree in components/diagrams/.
 
+import type { Highlight } from './highlight';
 import type { DiagramLook } from './look';
 import type { ComponentType, RefObject } from 'react';
 import type {
@@ -84,6 +85,11 @@ export interface RendererProps<T extends DiagramType = DiagramType> {
   dark?: boolean;
   /** Drawing mode. Default: `default`. */
   look?: DiagramLook;
+  /** Brand color for the `presentation` look. Default: navy. */
+  accent?: string;
+  /** What to highlight: a label, a path (`A --> B`) or several of them, or
+   *  `none`. Default: the largest bar or slice in the `presentation` look. */
+  highlight?: Highlight;
   /** Ref the renderer will populate with a RendererHandle on mount. */
   handleRef?: RefObject<RendererHandle | null>;
 }

@@ -1,15 +1,21 @@
 // Drawing modes. A look restyles a finished SVG, so every diagram type gets
-// it for free; only edge routing (`technical` runs edges at right angles) and
-// pie shades are decided earlier, in the builders.
+// it for free. Edge routing, chart shades and the brand colors of
+// `presentation` are decided earlier, in the builders.
+
+import type { Emphasis } from './highlight';
 
 /**
  * - `default`: soft colors, rounded corners, curved edges.
  * - `sketch`: hand-drawn lines and lettering, for drafts.
  * - `technical`: grayscale, square corners, right-angled edges, for print.
+ * - `presentation`: solid shapes in one brand color, for slides.
  */
-export type DiagramLook = 'default' | 'sketch' | 'technical';
+export type DiagramLook = 'default' | 'sketch' | 'technical' | 'presentation';
 
-export const DIAGRAM_LOOKS: readonly DiagramLook[] = ['default', 'sketch', 'technical'];
+export const DIAGRAM_LOOKS: readonly DiagramLook[] = ['default', 'sketch', 'technical', 'presentation'];
+
+/** Whether edges run horizontally and vertically instead of in curves. */
+export const isRightAngled = (look?: DiagramLook) => look === 'technical' || look === 'presentation';
 
 /** Our names, plus mermaid's own `classic` and `handDrawn`. */
 export function parseLook(name: string): DiagramLook | undefined {
@@ -20,26 +26,57 @@ export function parseLook(name: string): DiagramLook | undefined {
 }
 
 export function applyLook(svg: string, look: DiagramLook = 'default'): string {
-  if (look === 'default') return svg;
+  if (look === 'default' && !/<g class="(?:faded|strong|onpath)">/.test(svg)) return svg;
   const canvas = parseColor(svg.match(/<rect\b[^>]*\bfill="([^"]*)"/)?.[1] ?? '');
   const dark = canvas !== null && luminance(canvas) < 0.5;
-  const restyle = look === 'sketch' ? sketchTag : technicalTag;
+  const restyle = { default: () => null, sketch: sketchTag, technical: technicalTag, presentation: presentationTag }[look];
   let inDefs = false;
+  // The emphasis in force in each open group.
+  const groups: (Emphasis | undefined)[] = [];
+  const emphasized = emphasis(look, canvas ?? LIGHT_CANVAS, dark);
   // Builders escape `<` and `>` in text and attributes, so tags are safe to match.
-  return svg.replace(/<(\/?)([a-zA-Z]+)([^<>]*?)(\/?)>/g, (tag, closing: string, name: string, rest: string, selfClosed: string) => {
+  const styled = svg.replace(TAG, (tag, closing: string, name: string, rest: string, selfClosed: string) => {
     if (name === 'defs') inDefs = !closing;
-    if (closing) return tag;
+    if (closing) {
+      if (name === 'g') groups.pop();
+      return tag;
+    }
     const attrs = readAttrs(rest);
-    // The colored edge of a flowchart box follows its outline exactly; both
-    // looks change that outline.
-    if (attrs.get('class') === 'accent') return '';
-    return restyle(name, attrs, { dark, inDefs, selfClosed: selfClosed !== '' }) ?? tag;
+    if (name === 'g') {
+      const own = EMPHASES.find((e) => e === attrs.get('class'));
+      if (!selfClosed) groups.push(own ?? groups[groups.length - 1]);
+      return own ? '<g>' : tag;
+    }
+    // The colored edge of a flowchart box follows its outline exactly; the
+    // other looks change that outline.
+    if (look !== 'default' && attrs.get('class') === 'accent') return '';
+    const group = groups[groups.length - 1];
+    const drawn = restyle(name, attrs, { dark, inDefs, faded: group === 'faded', selfClosed: selfClosed !== '' }) ?? tag;
+    // Last, on the colors of the look. It may have drawn a shape in two parts.
+    return group ? drawn.replace(TAG, (_, __, n: string, r: string, s: string) => writeTag(n, emphasized.tag(n, readAttrs(r), group), s !== '')) : drawn;
+  });
+  const recolored = (['faded', 'strong'] as const).filter((e) => styled.includes(`-${e})`));
+  if (recolored.length === 0) return styled;
+  // Recolored lines need arrowheads in their own color.
+  return styled.replace(/<defs>(.*?)<\/defs>/s, (_, defs: string) => {
+    const copies = recolored.map((e) =>
+      defs
+        .replace(/(\s(?:fill|stroke)=")([^"]*)"/g, (all, key: string, color: string) => {
+          const c = parseColor(color);
+          return c ? `${key}${formatColor(emphasized.line(c, e))}"` : all;
+        })
+        .replace(/<marker id="([^"]*)"/g, `<marker id="$1-${e}"`),
+    );
+    return `<defs>${defs}${copies.join('')}</defs>`;
   });
 }
+
+const TAG = /<(\/?)([a-zA-Z]+)([^<>]*?)(\/?)>/g;
 
 interface TagContext {
   dark: boolean;
   inDefs: boolean;
+  faded: boolean;
   selfClosed: boolean;
 }
 type Attrs = Map<string, string>;
@@ -58,7 +95,7 @@ function writeTag(name: string, attrs: Attrs, selfClosed: boolean): string {
 
 // ── Colors ───────────────────────────────────────────────────────────────
 
-type Rgba = [r: number, g: number, b: number, a: number];
+export type Rgba = [r: number, g: number, b: number, a: number];
 
 /** Names people use in `style` and `classDef`; others keep their color. */
 const NAMED: Record<string, string> = {
@@ -68,7 +105,7 @@ const NAMED: Record<string, string> = {
   olive: '#808000', gold: '#ffd700', lightblue: '#add8e6', lightgreen: '#90ee90', lightyellow: '#ffffe0', lightpink: '#ffb6c1',
 };
 
-function parseColor(color: string): Rgba | null {
+export function parseColor(color: string): Rgba | null {
   const name = color.trim().toLowerCase();
   const text = Object.hasOwn(NAMED, name) ? NAMED[name] : color.trim();
   const hex = text.match(/^#([\da-f]{3,8})$/i)?.[1];
@@ -82,7 +119,7 @@ function parseColor(color: string): Rgba | null {
   return null;
 }
 
-function formatColor([r, g, b, a]: Rgba): string {
+export function formatColor([r, g, b, a]: Rgba): string {
   const c = [r, g, b].map((v) => Math.round(Math.max(0, Math.min(255, v))));
   return a < 1 ? `rgba(${c.join(',')},${Math.round(a * 100) / 100})` : `#${c.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
 }
@@ -91,6 +128,12 @@ function formatColor([r, g, b, a]: Rgba): string {
 function luminance([r, g, b]: Rgba): number {
   const lin = [r, g, b].map((v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
   return lin[0] * 0.2126 + lin[1] * 0.7152 + lin[2] * 0.0722;
+}
+
+/** Contrast ratio as in WCAG, 1 to 21. */
+export function contrast(a: Rgba, b: Rgba): number {
+  const [x, y] = [luminance(a) + 0.05, luminance(b) + 0.05];
+  return Math.max(x, y) / Math.min(x, y);
 }
 
 /** The gray of equal luminance, which leaves every text contrast as it was. */
@@ -112,6 +155,65 @@ function strengthen(c: Rgba, dark: boolean, amount: number): Rgba {
 function mapColor(attrs: Attrs, key: string, fn: (c: Rgba) => Rgba): void {
   const color = parseColor(attrs.get(key) ?? '');
   if (color) attrs.set(key, formatColor(fn(color)));
+}
+
+// ── Highlighting ─────────────────────────────────────────────────────────
+
+const EMPHASES: Emphasis[] = ['faded', 'strong', 'onpath'];
+
+/** Redraws the parts that step back or stand out, on top of a look. */
+function emphasis(look: DiagramLook, canvas: Rgba, dark: boolean) {
+  const presentation = look === 'presentation';
+  const paper = look === 'technical' ? gray(canvas) : canvas;
+  const fade = (c: Rgba, by: number): Rgba => {
+    const [r, g, b] = mix(c, paper, by);
+    return [r, g, b, c[3]];
+  };
+  // Thin outlines are all that is left of an unfilled shape, so they fade less.
+  const line = (c: Rgba, e: 'faded' | 'strong') => (e === 'faded' ? fade(c, presentation ? 0.65 : 0.5) : strengthen(c, dark, 0.6));
+  const text = look === 'technical' ? (dark ? '#a3a3a3' : '#525252') : dark ? '#94a3b8' : '#475569';
+
+  const tag = (name: string, attrs: Attrs, e: Emphasis): Attrs => {
+    if (name === 'text' || name === 'tspan') {
+      // Stays readable, on faded shapes as well as on the canvas.
+      if (e === 'faded' && attrs.has('fill')) attrs.set('fill', text);
+      return attrs;
+    }
+    if (e !== 'faded') {
+      // Not the separators within a shape, nor gaps in the canvas color.
+      const width = Number(attrs.get('stroke-width'));
+      const stroke = parseColor(attrs.get('stroke') ?? '');
+      if (!width || !stroke || contrast(stroke, paper) < 1.1) return attrs;
+      attrs.set('stroke-width', String(Math.round(Math.max(2, width * 1.6) * 100) / 100));
+      // In the brand color, a line is dark enough.
+      if (presentation) return attrs;
+    }
+    const as = e === 'faded' ? 'faded' : 'strong';
+    if (as === 'faded') mapColor(attrs, 'fill', (c) => fade(c, 0.65));
+    mapColor(attrs, 'stroke', (c) => line(c, as));
+    for (const key of ['marker-start', 'marker-end']) {
+      const id = attrs.get(key)?.match(/^url\((#.*)\)$/)?.[1];
+      if (id) attrs.set(key, `url(${id}-${as})`);
+    }
+    return attrs;
+  };
+  return { line, tag };
+}
+
+// ── Presentation ─────────────────────────────────────────────────────────
+
+export const LIGHT_CANVAS: Rgba = [255, 255, 255, 1];
+export const DARK_CANVAS: Rgba = [15, 23, 42, 1];
+
+export function mix(a: Rgba, b: Rgba, t: number): Rgba {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, 1];
+}
+
+/** Colors come from the palette; only titles are left. */
+function presentationTag(name: string, attrs: Attrs, { faded, selfClosed }: TagContext): string | null {
+  if (faded || name !== 'text' || Number(attrs.get('font-size')) < 15) return null;
+  attrs.set('font-weight', '700');
+  return writeTag(name, attrs, selfClosed);
 }
 
 // ── Technical ────────────────────────────────────────────────────────────
@@ -148,6 +250,10 @@ function sketchTag(name: string, attrs: Attrs, { dark, inDefs, selfClosed }: Tag
   mapColor(attrs, 'stroke', (c) => strengthen(c, dark, dark ? 0.85 : 0.72));
   if (inDefs) {
     mapColor(attrs, 'fill', (c) => strengthen(c, dark, dark ? 0.85 : 0.72));
+    // Arrowheads: uneven, and free to lean out of their box a little.
+    if (name === 'marker') attrs.set('overflow', 'visible');
+    const head = name === 'path' ? parsePath(attrs.get('d') ?? '') : null;
+    if (head) attrs.set('d', wobble(head, seeded([...attrs].join()), 0.7) + (isClosed(head) ? 'Z' : ''));
     return writeTag(name, attrs, selfClosed);
   }
   const stroke = attrs.get('stroke');
@@ -160,7 +266,9 @@ function sketchTag(name: string, attrs: Attrs, { dark, inDefs, selfClosed }: Tag
   // going around again. Seeding by position keeps the output reproducible.
   const single = attrs.has('stroke-dasharray') || attrs.has('marker-end') || attrs.has('marker-start') || !isClosed(outline);
   const random = seeded(`${name}${[...attrs].join()}`);
-  const d = wobble(outline, random, single) + (single ? '' : wobble(outline, random, false));
+  // Small shapes (chart points, state dots) get a steadier hand.
+  const slip = Math.min(2, sizeOf(outline) * 0.045);
+  const d = single ? wobble(outline, random, 0) : wobble(outline, random, slip, true) + wobble(outline, random, slip, true);
 
   const pen: Attrs = new Map([['d', d], ['fill', 'none'], ['stroke-linecap', 'round'], ['stroke-linejoin', 'round']]);
   for (const [key, value] of attrs) if (/^(stroke|marker|opacity|transform)/.test(key)) pen.set(key, value);
@@ -192,21 +300,33 @@ function seeded(text: string): () => number {
   };
 }
 
-/** `anchored` keeps the points in place, so arrows still touch their node. */
-function wobble(strokes: Stroke[], random: () => number, anchored: boolean): string {
+/** The longer side of the box around the end points of all segments. */
+function sizeOf(strokes: Stroke[]): number {
+  const points = strokes.flatMap((s) => [s.start, ...s.segments.map((g) => g.to)]);
+  const extent = (v: number[]) => Math.max(...v) - Math.min(...v);
+  return Math.max(extent(points.map((p) => p.x)), extent(points.map((p) => p.y)));
+}
+
+/** Redraw by hand. `slip` is how far points may miss their place; 0 keeps
+ *  them there, so arrows still touch their node. With `lift`, the pen leaves
+ *  the paper at sharp corners and runs a little past them. */
+function wobble(strokes: Stroke[], random: () => number, slip: number, lift = false): string {
   const n = (v: number) => Math.round(v * 10) / 10;
   const off = (p: Pt, by: number) => `${n(p.x + (random() * 2 - 1) * by)} ${n(p.y + (random() * 2 - 1) * by)}`;
   let d = '';
   for (const { start, segments } of strokes) {
-    const slip = anchored ? 0 : 1.3;
     d += `M ${off(start, slip)}`;
     let from = start;
-    for (const s of segments) {
+    segments.forEach((s, i) => {
       const length = Math.hypot(s.to.x - from.x, s.to.y - from.y);
-      const bend = Math.min(s.straight ? 3 : 2, length * 0.035);
-      d += ` C ${off(s.c1, bend)}, ${off(s.c2, bend)}, ${off(s.to, slip)}`;
+      const bend = Math.min(s.straight ? 4.5 : 3, length * 0.045);
+      const corner = lift && s.straight && length > 0 && (segments[i + 1] ?? segments[0]).straight;
+      const past = corner ? (random() * slip * 1.5) / length : 0;
+      const to = { x: s.to.x + (s.to.x - from.x) * past, y: s.to.y + (s.to.y - from.y) * past };
+      d += ` C ${off(s.c1, bend)}, ${off(s.c2, bend)}, ${off(to, slip)}`;
+      if (corner && i < segments.length - 1) d += ` M ${off(s.to, slip)}`;
       from = s.to;
-    }
+    });
     d += ' ';
   }
   return d;

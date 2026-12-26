@@ -4,9 +4,12 @@ import {
   DiagramRenderer,
   asciiFromIR,
   bootstrapDiagramRenderers,
+  highlightLabels,
+  highlightProblems,
   isDarkMode,
   parseToIR,
   watchDarkMode,
+  DEFAULT_ACCENT,
   DIAGRAM_LOOKS,
   type DiagramIR,
   type DiagramLook,
@@ -16,11 +19,17 @@ import { SAMPLES, type SampleKey } from './samples';
 
 bootstrapDiagramRenderers();
 
+/** Types whose lines a highlighted path can follow. */
+const WITH_PATHS = ['flowchart', 'state', 'class', 'er', 'architecture', 'c4'];
+
 export default function App() {
   const [active, setActive] = useState<SampleKey>('flowchart');
   const [source, setSource] = useState<string>(SAMPLES.flowchart.source);
   const [dark, setDark] = useState<boolean>(isDarkMode);
   const [look, setLook] = useState<DiagramLook>('default');
+  const [accent, setAccent] = useState<string>(DEFAULT_ACCENT);
+  const [highlight, setHighlight] = useState<string[]>([]);
+  const [path, setPath] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [ir, setIr] = useState<DiagramIR | null>(null);
   const handleRef = useRef<RendererHandle | null>(null);
@@ -53,6 +62,17 @@ export default function App() {
     setActive(key);
     setSource(SAMPLES[key].source);
     setError(null);
+    setHighlight([]);
+    setPath('');
+  }
+
+  const labels = useMemo(() => (ir ? highlightLabels(ir) : []), [ir]);
+  const problems = useMemo(() => (ir ? highlightProblems(ir, highlight) : []), [ir, highlight]);
+
+  // `none` only makes sense on its own.
+  function addHighlight(entry: string) {
+    if (!entry) return;
+    setHighlight((old) => (entry === 'none' ? [entry] : [...old.filter((h) => h !== entry && h !== 'none'), entry]));
   }
 
   const sampleKeys = useMemo(() => Object.keys(SAMPLES) as SampleKey[], []);
@@ -87,6 +107,49 @@ export default function App() {
           ))}
         </div>
 
+        {look === 'presentation' && (
+          <label className="accent">
+            Brand color
+            <input type="color" value={accent} onChange={(e) => setAccent(e.target.value)} />
+          </label>
+        )}
+
+        {labels.length > 0 && (
+          <div className="highlight">
+            <label className="accent">
+              Highlight
+              <select value="" onChange={(e) => addHighlight(e.target.value)}>
+                <option value="">Add…</option>
+                {labels.filter((l) => !highlight.includes(l)).map((l) => (
+                  <option key={l}>{l}</option>
+                ))}
+                {look === 'presentation' && !labels.includes('none') && <option value="none">None</option>}
+              </select>
+            </label>
+            {ir && WITH_PATHS.includes(ir.type) && (
+              <form
+                className="accent"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  addHighlight(path.trim());
+                  setPath('');
+                }}
+              >
+                <input value={path} placeholder="Path: Start --> End" aria-label="Path to highlight" onChange={(e) => setPath(e.target.value)} />
+                <button className="nav-btn" disabled={!path.trim()}>Add</button>
+              </form>
+            )}
+            {highlight.map((h) => (
+              <button key={h} className="chip" title="Remove" aria-label={`Remove ${h}`} onClick={() => setHighlight(highlight.filter((o) => o !== h))}>
+                {h} ×
+              </button>
+            ))}
+            {problems.map((p) => (
+              <div key={p} className="error">{p}</div>
+            ))}
+          </div>
+        )}
+
         <label className="editor-label">Source</label>
         <textarea
           className="editor"
@@ -113,6 +176,8 @@ export default function App() {
             source={source}
             dark={dark}
             look={look}
+            accent={accent}
+            highlight={highlight.length > 0 ? highlight : undefined}
             handleRef={handleRef}
             onError={setError}
           />
