@@ -93,31 +93,39 @@ export async function detectDiagramType(source: string): Promise<RecognizedDiagr
 
 /** Blank out the BOM, `--- frontmatter ---` and `%%{init}%%` blocks. Lines are
  *  emptied rather than removed so warnings keep their line numbers. */
-function blankPreamble(source: string): { text: string; title?: string; look?: DiagramLook } {
+function blankPreamble(source: string, warn: Warn = noWarn): { text: string; title?: string; look?: DiagramLook } {
   let text = source.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
   const blank = (part: string) => part.replace(/[^\n]+/g, '');
   let title: string | undefined;
   let look: DiagramLook | undefined;
+  const readLook = (name: string, line: number) => {
+    const known = parseLook(name);
+    if (known) look = known;
+    else warn(line, `Look "${name}" is not supported and was ignored`);
+  };
 
   const lines = text.split('\n');
   const first = lines.findIndex((l) => l.trim() !== '');
   if (first !== -1 && lines[first].trim() === '---') {
     const close = lines.findIndex((l, i) => i > first && l.trim() === '---');
     if (close !== -1) {
+      warnFrontmatter(lines, first + 1, close, warn);
       for (let i = first; i <= close; i++) {
         const m = lines[i].match(/^title:\s*(\S.*)$/);
         if (m) title = stripQuotes(m[1].trim());
         const l = lines[i].match(/^\s*look:\s*["']?(\w+)/);
-        if (l) look = parseLook(l[1]);
+        if (l) readLook(l[1], i);
         lines[i] = '';
       }
       text = lines.join('\n');
     }
   }
   if (text.includes('%%{')) {
-    text = text.replace(/%%\{[^]*?\}%%/g, (part) => {
+    text = text.replace(/%%\{[^]*?\}%%/g, (part, offset: number, whole: string) => {
+      const line = whole.slice(0, offset).split('\n').length - 1;
+      warnDirective(part, line, warn);
       const l = part.match(/["']?\blook["']?\s*:\s*["'](\w+)/);
-      if (l) look = parseLook(l[1]) ?? look;
+      if (l) readLook(l[1], line);
       return blank(part);
     });
   }
@@ -125,6 +133,50 @@ function blankPreamble(source: string): { text: string; title?: string; look?: D
   // is kept: it carries the levels of a mindmap.
   text = text.replace(/(?<=\S)[^\S\n]{9,}/g, ' ');
   return { text, title, look };
+}
+
+function warnSetting(warn: Warn, line: number, name: string, value = ''): void {
+  if (name === 'theme' && /^\s*["']?default\b/.test(value)) return;
+  if (name !== 'look') warn(line, `Setting "${name}" is not supported and was ignored`);
+}
+
+/** Report the frontmatter settings that change nothing: every top-level key
+ *  but `title`, and every direct child of `config` but `look`. */
+function warnFrontmatter(lines: string[], from: number, to: number, warn: Warn): void {
+  let inConfig = false;
+  let childIndent = 0;
+  for (let i = from; i < to; i++) {
+    const m = lines[i].match(/^( *)([\w-]+):(?=\s|$)(.*)/);
+    if (!m) continue;
+    const indent = m[1].length;
+    if (indent === 0) {
+      inConfig = m[2] === 'config';
+      childIndent = 0;
+      if (!inConfig && m[2] !== 'title') warnSetting(warn, i, m[2]);
+    } else if (inConfig) {
+      childIndent ||= indent;
+      if (indent === childIndent) warnSetting(warn, i, m[2], m[3]);
+    }
+  }
+}
+
+/** The same for `%%{init: {...}}%%`: every key directly inside its object. */
+function warnDirective(part: string, line: number, warn: Warn): void {
+  const head = part.match(/^%%\{\s*(\w+)/)?.[1];
+  if (!head) return;
+  if (head !== 'init' && head !== 'initialize') return warnSetting(warn, line, head);
+  let depth = 0;
+  let key = '';
+  for (const { 0: token, index } of part.matchAll(/"[^"\n]*"|'[^'\n]*'|[\w-]+|[{}[\]:,\n]/g)) {
+    if (token === '\n') line++;
+    else if (token === '{' || token === '[') depth++;
+    else if (token === '}' || token === ']') depth--;
+    else if (depth !== 2) continue;
+    else if (token === ':') {
+      if (key) warnSetting(warn, line, key, part.slice(index + 1, index + 40));
+      key = '';
+    } else key = token === ',' ? '' : stripQuotes(token);
+  }
 }
 
 // ── Public API ───────────────────────────────────────────────────────────
@@ -188,9 +240,10 @@ export async function parseToIR(source: string): Promise<ParseResult> {
     return { ok: false, source, error: 'Unrecognized diagram type' };
   }
   try {
-    const { text, title, look } = blankPreamble(source);
     const warnings: ParseWarning[] = [];
-    const ir: DiagramIR = PARSERS[type](text, (line, message) => warnings.push({ line: line + 1, message }));
+    const warn: Warn = (line, message) => warnings.push({ line: line + 1, message });
+    const { text, title, look } = blankPreamble(source, warn);
+    const ir: DiagramIR = PARSERS[type](text, warn);
     if (isEmptyIR(ir)) warnings.push({ line: 1, message: 'The diagram is empty: nothing to draw was found' });
     warnings.sort((a, b) => a.line - b.line);
 

@@ -9,8 +9,9 @@
 // can land separately.
 
 import { AsciiCanvas } from './ascii/canvas';
-import { routeOrthogonal } from './ascii/router';
+import { routeEdges, type BoxRect, type EdgeRequest } from './ascii/router';
 import { boxSizeForLabel, layoutFlowchartAscii } from './ascii/gridLayout';
+import { displayWidth, padRight, truncate } from './ascii/textWidth';
 import type {
   ArchitectureIR,
   ArchitectureNode,
@@ -19,7 +20,9 @@ import type {
   C4IR,
   ClassDiagramIR,
   ClassMember,
+  ClassNode,
   ERDiagramIR,
+  FlowDirection,
   FlowchartIR,
   GanttDiagramIR,
   GitGraphIR,
@@ -57,17 +60,12 @@ export function buildFlowchartAscii(ir: FlowchartIR): string {
     if (!pos) continue;
     drawLabeledBox(canvas, pos.col, pos.row, pos.width, pos.height, oneLine(node.label || node.id));
   }
-  for (const edge of ir.edges) {
-    if (edge.kind === 'invisible') continue;
-    const a = positions.get(edge.source);
-    const b = positions.get(edge.target);
-    if (!a || !b) continue;
-    routeOrthogonal(canvas, a, b, {
-      label: edge.label && oneLine(edge.label),
-      dashed: edge.kind === 'dashed' || edge.kind === 'dotted',
-      noArrow: edge.arrow?.target === 'none',
-    });
-  }
+  const visible = ir.edges.filter((e) => e.kind !== 'invisible');
+  drawEdges(canvas, positions, visible, ir.direction, (edge) => ({
+    label: edge.label && oneLine(edge.label),
+    dashed: edge.kind === 'dashed' || edge.kind === 'dotted',
+    noArrow: edge.arrow?.target === 'none',
+  }));
   return canvas.toString();
 }
 
@@ -102,7 +100,7 @@ function stateLabel(s: StateNode): string {
 const SEQ_LANE_WIDTH = 16; // least character cells between participant centers
 const SEQ_HEADER_ROW = 1;
 const SEQ_HEADER_HEIGHT = 3;
-const SEQ_FIRST_STEP_ROW = SEQ_HEADER_HEIGHT + 1; // first row below headers
+const SEQ_FIRST_STEP_ROW = SEQ_HEADER_HEIGHT + 2; // leaves a row for the first label
 
 export function buildSequenceAscii(ir: SequenceIR): string {
   const canvas = new AsciiCanvas();
@@ -110,11 +108,11 @@ export function buildSequenceAscii(ir: SequenceIR): string {
 
   // Widen the lanes until every label fits between its two participants.
   const index = new Map(ir.participants.map((p, i) => [p.id, i]));
-  let laneWidth = Math.max(SEQ_LANE_WIDTH, ...ir.participants.map((p) => oneLine(p.label).length + 6));
+  let laneWidth = Math.max(SEQ_LANE_WIDTH, ...ir.participants.map((p) => displayWidth(oneLine(p.label)) + 6));
   for (const step of ir.steps) {
     if (step.kind !== 'message') continue;
     const span = Math.abs((index.get(step.from) ?? 0) - (index.get(step.to) ?? 0));
-    if (span > 0) laneWidth = Math.max(laneWidth, Math.ceil((oneLine(step.label).length + 3) / span));
+    if (span > 0) laneWidth = Math.max(laneWidth, Math.ceil((displayWidth(oneLine(step.label)) + 3) / span));
   }
   laneWidth = Math.min(laneWidth, 60);
 
@@ -127,7 +125,7 @@ export function buildSequenceAscii(ir: SequenceIR): string {
   // Header boxes
   for (const p of ir.participants) {
     const center = laneCenters.get(p.id)!;
-    const w = Math.max(7, oneLine(p.label).length + 4);
+    const w = Math.max(7, displayWidth(oneLine(p.label)) + 4);
     const col = center - Math.floor(w / 2);
     drawLabeledBox(canvas, col, SEQ_HEADER_ROW, w, SEQ_HEADER_HEIGHT, oneLine(p.label));
   }
@@ -219,7 +217,7 @@ function drawSequenceMessage(
   if (msg.bidirectional) canvas.put(to < from ? b - 1 : a + 1, row, to < from ? '▶' : '◀');
   // Label centered above the line
   if (label) {
-    const midCol = Math.floor((a + b) / 2) - Math.floor(label.length / 2);
+    const midCol = Math.floor((a + b) / 2) - Math.floor(displayWidth(label) / 2);
     canvas.drawText(midCol, row - 1, label);
   }
 }
@@ -236,7 +234,7 @@ function drawSequenceNote(
   if (cols.length === 0) return;
 
   const anchorCol = cols[0];
-  const labelW = oneLine(note.text).length + 4;
+  const labelW = displayWidth(oneLine(note.text)) + 4;
   const startCol = note.side === 'left' ? Math.max(0, anchorCol - labelW - 1) : anchorCol + 2;
   drawLabeledBox(canvas, startCol, row - 1, labelW, 3, oneLine(note.text));
 }
@@ -250,8 +248,8 @@ export function buildClassAscii(ir: ClassDiagramIR): string {
   // draw the box contents (header + members) manually.
   const widthFor = (clsIdx: number) => {
     const cls = ir.classes[clsIdx];
-    let w = cls.label.length + 4;
-    for (const m of cls.members) w = Math.max(w, formatMember(m).length + 4);
+    let w = displayWidth(classHeader(cls)) + 4;
+    for (const m of cls.members) w = Math.max(w, displayWidth(formatMember(m)) + 4);
     return Math.max(14, w);
   };
   const heightFor = (clsIdx: number) => {
@@ -283,22 +281,24 @@ export function buildClassAscii(ir: ClassDiagramIR): string {
     // Outline + header
     canvas.drawBox(pos.col, pos.row, pos.width, pos.height);
     // Header: stereotype on line 1 if present, else class name centered
-    const header = cls.stereotype ? `${cls.stereotype} ${cls.label}` : cls.label;
-    canvas.drawText(pos.col + Math.max(1, Math.floor((pos.width - header.length) / 2)), pos.row + 1, header);
+    const header = classHeader(cls);
+    canvas.drawText(pos.col + Math.max(1, Math.floor((pos.width - displayWidth(header)) / 2)), pos.row + 1, header);
     // Separator below header
     canvas.drawBoxSeparator(pos.col, pos.row + 2, pos.width);
     // Members
     cls.members.forEach((m, i) => {
-      canvas.drawText(pos.col + 1, pos.row + 3 + i, formatMember(m).slice(0, pos.width - 2));
+      canvas.drawText(pos.col + 1, pos.row + 3 + i, truncate(formatMember(m), pos.width - 2));
     });
   }
-  for (const rel of ir.relations) {
-    const a = positions.get(rel.source);
-    const b = positions.get(rel.target);
-    if (!a || !b) continue;
-    routeOrthogonal(canvas, a, b, { label: rel.label, dashed: rel.kind === 'dependency' || rel.kind === 'realization' });
-  }
+  drawEdges(canvas, positions, ir.relations, flowIR.direction, (rel) => ({
+    label: rel.label,
+    dashed: rel.kind === 'dependency' || rel.kind === 'realization',
+  }));
   return canvas.toString();
+}
+
+function classHeader(cls: ClassNode): string {
+  return cls.stereotype ? `${cls.stereotype} ${cls.label}` : cls.label;
 }
 
 function formatMember(m: ClassMember): string {
@@ -320,8 +320,8 @@ export function buildErAscii(ir: ERDiagramIR): string {
 
   const widthFor = (tableIdx: number) => {
     const t = tables[tableIdx];
-    let w = t.name.length + 4;
-    for (const c of t.columns) w = Math.max(w, formatErColumn(c).length + 4);
+    let w = displayWidth(t.name) + 4;
+    for (const c of t.columns) w = Math.max(w, displayWidth(formatErColumn(c)) + 4);
     return Math.max(16, w);
   };
   const heightFor = (tableIdx: number) => 4 + Math.max(1, tables[tableIdx].columns.length);
@@ -333,7 +333,7 @@ export function buildErAscii(ir: ERDiagramIR): string {
     type: 'flowchart',
     direction: 'LR',
     nodes: tables.map((t) => ({ id: t.name, label: t.name, kind: 'database' })),
-    edges: ir.schema.relations.map((r) => ({ source: r.fromTable, target: r.toTable })),
+    edges: ir.schema.relations.map((r) => ({ source: r.fromTable, target: r.toTable, label: erRelationLabel(r) })),
   };
   const { positions } = layoutFlowchartAscii(flowIR, sizes);
 
@@ -342,24 +342,21 @@ export function buildErAscii(ir: ERDiagramIR): string {
     const pos = positions.get(t.name);
     if (!pos) continue;
     canvas.drawBox(pos.col, pos.row, pos.width, pos.height);
-    canvas.drawText(pos.col + Math.max(1, Math.floor((pos.width - t.name.length) / 2)), pos.row + 1, t.name);
+    canvas.drawText(pos.col + Math.max(1, Math.floor((pos.width - displayWidth(t.name)) / 2)), pos.row + 1, t.name);
     canvas.drawBoxSeparator(pos.col, pos.row + 2, pos.width);
     t.columns.forEach((c, i) => {
-      canvas.drawText(pos.col + 1, pos.row + 3 + i, formatErColumn(c).slice(0, pos.width - 2));
+      canvas.drawText(pos.col + 1, pos.row + 3 + i, truncate(formatErColumn(c), pos.width - 2));
     });
   }
-  for (const rel of ir.schema.relations) {
-    const a = positions.get(rel.fromTable);
-    const b = positions.get(rel.toTable);
-    if (!a || !b) continue;
-    // For mermaid-style ER syntax (`CUSTOMER ||--o{ ORDER : places`), the
-    // parser stores the relationship verb in both fromCol and toCol — so
-    // rendering them with an arrow between would produce `places→places`.
-    // Collapse to a single label when they match.
-    const label = rel.fromCol === rel.toCol ? rel.fromCol : `${rel.fromCol}→${rel.toCol}`;
-    routeOrthogonal(canvas, a, b, { label, dashed: rel.nullable });
-  }
+  const relations = ir.schema.relations.map((rel) => ({ ...rel, source: rel.fromTable, target: rel.toTable }));
+  drawEdges(canvas, positions, relations, flowIR.direction, (rel) => ({ label: erRelationLabel(rel), dashed: rel.nullable }));
   return canvas.toString();
+}
+
+/** For mermaid-style ER syntax (`CUSTOMER ||--o{ ORDER : places`), the parser
+ *  stores the relationship verb in both fromCol and toCol. */
+function erRelationLabel(rel: { fromCol: string; toCol: string }): string {
+  return rel.fromCol === rel.toCol ? rel.fromCol : `${rel.fromCol}→${rel.toCol}`;
 }
 
 function formatErColumn(c: { name: string; type: string; isPK: boolean; isFK: boolean }): string {
@@ -420,7 +417,7 @@ export function buildGanttAscii(ir: GanttDiagramIR): string {
   const max = Math.max(...ends);
   const span = Math.max(1, max - min);
 
-  const labelW = Math.max(...ir.tasks.map((t) => t.label.length), 4);
+  const labelW = Math.max(...ir.tasks.map((t) => displayWidth(t.label)), 4);
   const dateW = 10; // "YYYY-MM-DD"
   const lines: string[] = [];
   if (ir.title) {
@@ -479,7 +476,7 @@ export function buildJourneyAscii(ir: JourneyIR): string {
   const lines: string[] = [];
   if (ir.title) {
     lines.push(ir.title);
-    lines.push('═'.repeat(Math.max(4, ir.title.length)));
+    lines.push('═'.repeat(Math.max(4, displayWidth(ir.title))));
     lines.push('');
   }
   for (const section of ir.sections) {
@@ -504,11 +501,11 @@ const PIE_BAR_WIDTH = 20;
 export function buildPieAscii(ir: PieChartIR): string {
   if (ir.slices.length === 0) return '';
   const total = ir.slices.reduce((s, x) => s + x.value, 0);
-  const labelW = Math.max(...ir.slices.map((s) => s.label.length), 4);
+  const labelW = Math.max(...ir.slices.map((s) => displayWidth(s.label)), 4);
   const lines: string[] = [];
   if (ir.title) {
     lines.push(ir.title);
-    lines.push('═'.repeat(Math.max(4, ir.title.length)));
+    lines.push('═'.repeat(Math.max(4, displayWidth(ir.title))));
     lines.push('');
   }
   for (const s of ir.slices) {
@@ -530,7 +527,7 @@ export function buildTimelineAscii(ir: TimelineIR): string {
   const lines: string[] = [];
   if (ir.title) {
     lines.push(ir.title);
-    lines.push('═'.repeat(Math.max(4, ir.title.length)));
+    lines.push('═'.repeat(Math.max(4, displayWidth(ir.title))));
     lines.push('');
   }
 
@@ -546,12 +543,12 @@ export function buildTimelineAscii(ir: TimelineIR): string {
     grouped.get(key)!.push(ev);
   }
 
-  const periodW = Math.max(...ir.events.map((e) => e.period.length), 4);
+  const periodW = Math.max(...ir.events.map((e) => displayWidth(e.period)), 4);
 
   for (const section of sectionOrder) {
     if (section) {
       const header = ` ${section} `;
-      lines.push(`═══${header}${'═'.repeat(Math.max(4, 24 - header.length))}`);
+      lines.push(`═══${header}${'═'.repeat(Math.max(4, 24 - displayWidth(header)))}`);
     }
     for (const ev of grouped.get(section)!) {
       // Event text may contain colon-separated multi-events from the parser.
@@ -593,7 +590,7 @@ export function buildQuadrantAscii(ir: QuadrantChartIR): string {
   }
   // Low/high x labels on left/right of the box's vertical center.
   if (ir.xAxisLabel) {
-    canvas.drawText(yLabelCol, boxTop + Math.floor(QUAD_INNER_HEIGHT / 2), ir.xAxisLabel.low.slice(0, boxLeft - 2));
+    canvas.drawText(yLabelCol, boxTop + Math.floor(QUAD_INNER_HEIGHT / 2), truncate(ir.xAxisLabel.low, boxLeft - 2));
     canvas.drawText(boxRight + 2, boxTop + Math.floor(QUAD_INNER_HEIGHT / 2), ir.xAxisLabel.high);
   }
 
@@ -609,9 +606,9 @@ export function buildQuadrantAscii(ir: QuadrantChartIR): string {
   if (ir.quadrantLabels) {
     const q = ir.quadrantLabels;
     if (q.q2) canvas.drawText(boxLeft + 2, boxTop + 1, q.q2);
-    if (q.q1) canvas.drawText(boxRight - 1 - q.q1.length, boxTop + 1, q.q1);
+    if (q.q1) canvas.drawText(boxRight - 1 - displayWidth(q.q1), boxTop + 1, q.q1);
     if (q.q3) canvas.drawText(boxLeft + 2, boxBottom - 1, q.q3);
-    if (q.q4) canvas.drawText(boxRight - 1 - q.q4.length, boxBottom - 1, q.q4);
+    if (q.q4) canvas.drawText(boxRight - 1 - displayWidth(q.q4), boxBottom - 1, q.q4);
   }
 
   // Plot points.
@@ -678,7 +675,7 @@ export function buildGitGraphAscii(ir: GitGraphIR): string {
 
   // Column spacing has to accommodate the widest branch name so the header
   // row doesn't collide.
-  const COL_SPACING = Math.max(4, ...branchOrder.map((b) => b.length + 1));
+  const COL_SPACING = Math.max(4, ...branchOrder.map((b) => displayWidth(b) + 1));
   const colFor = (b: string) => (branchCol.get(b) ?? 0) * COL_SPACING;
   const labelStartCol = (branchOrder.length - 1) * COL_SPACING + 6;
   const canvas = new AsciiCanvas();
@@ -747,6 +744,13 @@ export function buildArchitectureAscii(ir: ArchitectureIR): string {
   const { positions } = layoutFlowchartAscii(flowIR, sizes);
 
   const canvas = new AsciiCanvas();
+  if (services.some((s) => groups.some((g) => g.id === s.parent))) {
+    // Frames reach two cells further than the services in them.
+    for (const pos of positions.values()) {
+      pos.col += 1;
+      pos.row += 1;
+    }
+  }
   // Group bounding boxes first (so service boxes draw on top of group lines).
   for (const g of groups) {
     const children = services.filter((s) => s.parent === g.id);
@@ -766,12 +770,7 @@ export function buildArchitectureAscii(ir: ArchitectureIR): string {
     if (!pos) continue;
     drawLabeledBox(canvas, pos.col, pos.row, pos.width, pos.height, s.label);
   }
-  for (const edge of ir.edges) {
-    const a = positions.get(edge.source);
-    const b = positions.get(edge.target);
-    if (!a || !b) continue;
-    routeOrthogonal(canvas, a, b, { label: edge.label });
-  }
+  drawEdges(canvas, positions, ir.edges, flowIR.direction, (edge) => ({ label: edge.label }));
   return canvas.toString();
 }
 
@@ -785,7 +784,7 @@ export function buildC4Ascii(ir: C4IR): string {
   const sizes = new Map<string, { width: number; height: number }>();
   for (const el of ir.elements) {
     const lines = c4ElementLines(el);
-    const width = Math.max(...lines.map((l) => l.length), 12) + 4;
+    const width = Math.max(...lines.map(displayWidth), 12) + 4;
     const height = lines.length + 2;
     sizes.set(el.id, { width, height });
   }
@@ -799,28 +798,23 @@ export function buildC4Ascii(ir: C4IR): string {
   const { positions } = layoutFlowchartAscii(flowIR, sizes);
 
   const canvas = new AsciiCanvas();
-  if (ir.title) canvas.drawText(0, 0, ir.title);
+  if (ir.title) {
+    canvas.drawText(0, 0, ir.title);
+    for (const pos of positions.values()) pos.row += 2;
+  }
 
   for (const el of ir.elements) {
     const pos = positions.get(el.id);
     if (!pos) continue;
-    const offsetRow = ir.title ? pos.row + 2 : pos.row;
-    canvas.drawBox(pos.col, offsetRow, pos.width, pos.height, { clear: true });
+    canvas.drawBox(pos.col, pos.row, pos.width, pos.height, { clear: true });
     const lines = c4ElementLines(el);
     lines.forEach((line, i) => {
-      canvas.drawText(pos.col + 2, offsetRow + 1 + i, line.slice(0, pos.width - 4));
+      canvas.drawText(pos.col + 2, pos.row + 1 + i, truncate(line, pos.width - 4));
     });
   }
-  for (const rel of ir.relations) {
-    const a = positions.get(rel.source);
-    const b = positions.get(rel.target);
-    if (!a || !b) continue;
-    const titleOffset = ir.title ? 2 : 0;
-    const offsetA = { ...a, row: a.row + titleOffset };
-    const offsetB = { ...b, row: b.row + titleOffset };
-    const label = [rel.label, rel.technology && `(${rel.technology})`].filter(Boolean).join(' ');
-    routeOrthogonal(canvas, offsetA, offsetB, { label });
-  }
+  drawEdges(canvas, positions, ir.relations, flowIR.direction, (rel) => ({
+    label: [rel.label, rel.technology && `(${rel.technology})`].filter(Boolean).join(' '),
+  }));
   return canvas.toString();
 }
 
@@ -829,7 +823,7 @@ function c4ElementLines(el: C4Element): string[] {
   if (el.technology) lines.push(`[${el.technology}]`);
   if (el.description) {
     // Truncate descriptions to 40 chars on a single line.
-    lines.push(el.description.length > 40 ? el.description.slice(0, 39) + '…' : el.description);
+    lines.push(truncate(el.description, 40));
   }
   return lines;
 }
@@ -876,8 +870,19 @@ function c4KindTag(kind: C4ElementKind): string {
 
 // ── Shared helpers ──────────────────────────────────────────────────────
 
-function padRight(s: string, w: number): string {
-  return s.length >= w ? s : s + ' '.repeat(w - s.length);
+function drawEdges<E extends { source: string; target: string }>(
+  canvas: AsciiCanvas,
+  positions: Map<string, BoxRect>,
+  edges: E[],
+  direction: FlowDirection,
+  describe: (edge: E) => Omit<EdgeRequest, 'from' | 'to'>,
+): void {
+  const requests = edges.flatMap((edge) => {
+    const from = positions.get(edge.source);
+    const to = positions.get(edge.target);
+    return from && to ? [{ from, to, ...describe(edge) }] : [];
+  });
+  routeEdges(canvas, [...positions.values()], requests, direction);
 }
 
 function drawLabeledBox(
@@ -890,8 +895,8 @@ function drawLabeledBox(
 ): void {
   canvas.drawBox(col, row, width, height, { clear: true });
   const inner = Math.max(0, width - 2);
-  const text = label.length > inner ? label.slice(0, Math.max(0, inner - 1)) + '…' : label;
-  const textCol = col + Math.max(1, Math.floor((width - text.length) / 2));
+  const text = truncate(label, inner);
+  const textCol = col + Math.max(1, Math.floor((width - displayWidth(text)) / 2));
   const textRow = row + Math.floor(height / 2);
   canvas.drawText(textCol, textRow, text);
 }

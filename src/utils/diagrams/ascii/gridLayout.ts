@@ -7,6 +7,7 @@
 
 import { layoutFlowchart, type NodeSize } from '../layout/dagreLayout';
 import type { FlowchartIR } from '../types';
+import { displayWidth } from './textWidth';
 
 export interface GridBoxPosition {
   col: number;
@@ -28,7 +29,7 @@ export interface GridLayoutResult {
 export function boxSizeForLabel(label: string, options: { minWidth?: number; height?: number } = {}): NodeSize {
   const minWidth = options.minWidth ?? 7;
   const height = options.height ?? 3;
-  return { width: Math.max(minWidth, label.length + 4), height };
+  return { width: Math.max(minWidth, displayWidth(label) + 4), height };
 }
 
 /** Run dagre on a FlowchartIR using character-cell node sizes, then snap to
@@ -53,7 +54,7 @@ export function layoutFlowchartAscii(
   };
   // In left-to-right charts labels sit in the rank gap, so it has to fit them.
   const horizontal = ir.direction === 'LR' || ir.direction === 'RL';
-  const longestLabel = Math.max(0, ...ir.edges.map((e) => e.label?.length ?? 0));
+  const longestLabel = Math.max(0, ...ir.edges.map((e) => displayWidth(e.label ?? '')));
   const rankSeparation = horizontal ? Math.max(4, Math.min(longestLabel + 3, 32)) : 4;
   const { nodePositions, width, height } = layoutFlowchart(labellessIR, {
     defaultNodeSize: { width: 12, height: 3 },
