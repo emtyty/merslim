@@ -257,8 +257,11 @@ class Grid {
     let cell = beside(exit);
     const goal = beside(entry);
     const cells = [exit.cell, cell];
-    while (cell % width !== goal % width) cells.push((cell += cell % width < goal % width ? 1 : -1));
-    while (cell !== goal) cells.push((cell += cell < goal ? width : -width));
+    // Counted loops: they end whatever the coordinates are.
+    const across = (goal % width) - (cell % width);
+    for (let i = 0; i < Math.abs(across); i++) cells.push((cell += Math.sign(across)));
+    const down = Math.floor(goal / width) - Math.floor(cell / width);
+    for (let i = 0; i < Math.abs(down); i++) cells.push((cell += Math.sign(down) * width));
     return [...cells, entry.cell];
   }
 

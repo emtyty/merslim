@@ -197,6 +197,26 @@ describe('edge routing', () => {
     }
   }, 20_000);
 
+  it('keeps nested frames on whole cells', () => {
+    for (let extra = 0; extra < 6; extra++) {
+      const nodes = [
+        { id: 'a', label: 'a', kind: 'process' as const, subgraph: 'I' },
+        { id: 'b', label: 'b', kind: 'process' as const, subgraph: 'O' },
+      ];
+      const ir: FlowchartIR = {
+        type: 'flowchart',
+        direction: 'TB',
+        nodes,
+        subgraphs: [{ id: 'O', label: 'O', subgraphs: [{ id: 'I', label: 'a wide title'.padEnd(12 + extra, '!') }] }],
+        edges: [{ source: 'O', target: 'O' }], // side by side: O spans from I to b
+      };
+      const { frames } = layoutFlowchartAscii(ir, new Map(nodes.map((n) => [n.id, { width: 7, height: 3 }])));
+      for (const { col, row, width, height } of frames.values()) {
+        expect([col, row, width, height].every(Number.isInteger), JSON.stringify([col, row, width, height])).toBe(true);
+      }
+    }
+  });
+
   it('cuts very long labels', () => {
     const text = buildFlowchartAscii({ type: 'flowchart', direction: 'TB', nodes: [{ id: 'a', label: 'x'.repeat(5000), kind: 'process' }], edges: [] });
     expect(text.split('\n')[1].length).toBeLessThan(220);

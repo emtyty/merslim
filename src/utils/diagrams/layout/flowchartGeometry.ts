@@ -127,6 +127,8 @@ export interface FrameMetrics {
   bottom: number;
   /** Frame width needed to show the title on one line. */
   titleWidth: (label: string) => number;
+  /** Keep frames on whole units, for character cells. */
+  snap?: boolean;
 }
 
 export interface FlatSubgraph {
@@ -190,7 +192,8 @@ export function computeSubgraphBoxes(
     const top = Math.min(...boxes.map((b) => b.y)) - metrics.top;
     const bottom = Math.max(...boxes.map((b) => b.y + b.height)) + metrics.bottom;
     const width = Math.max(right - left, metrics.titleWidth(sg.label));
-    const frame = { x: (left + right - width) / 2, y: top, width, height: bottom - top };
+    const x = (left + right - width) / 2;
+    const frame = { x: metrics.snap ? Math.floor(x) : x, y: top, width, height: bottom - top };
     frames.set(sg.id, frame);
     if (sg.parent) content.get(sg.parent)?.push(frame);
   }

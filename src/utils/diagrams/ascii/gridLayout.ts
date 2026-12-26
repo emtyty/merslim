@@ -25,7 +25,7 @@ export interface GridLayoutResult {
 
 /** One free cell between a frame and its content; the title is part of the
  *  top border: `┌─ Title ─┐`. */
-const FRAME: FrameMetrics = { side: 2, top: 2, bottom: 2, titleWidth: (label) => Math.min(displayWidth(label), MAX_TEXT_WIDTH) + 6 };
+const FRAME: FrameMetrics = { side: 2, top: 2, bottom: 2, titleWidth: (label) => Math.min(displayWidth(label), MAX_TEXT_WIDTH) + 6, snap: true };
 
 /** Estimate the cell size (chars × rows) for a labeled box. Includes a 2-col
  *  horizontal padding for the border. Default minimum height = 3 (top border,
@@ -93,7 +93,7 @@ export function layoutFlowchartAscii(
   const frames = new Map<string, GridBoxPosition>();
   for (const { id } of subgraphs) {
     const box = boxes.get(id);
-    if (box) frames.set(id, { col: Math.floor(box.x), row: box.y, width: box.width, height: box.height });
+    if (box) frames.set(id, { col: box.x, row: box.y, width: box.width, height: box.height });
   }
 
   // Start one cell from the top left, whatever dagre reserved there.
