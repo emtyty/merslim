@@ -8,7 +8,7 @@ A **slimmer mermaid** — SVG-first diagram renderer for mermaid-style syntax. 1
 
 | | |
 |---|---|
-| Bundle | ~150 KB minified ESM (vs. mermaid's ~3 MB lazy-loaded / ~7 MB full) |
+| Bundle | ~195 KB minified ESM, without `dagre` (vs. mermaid's ~3 MB lazy-loaded / ~7 MB full) |
 | Runtime deps | `dagre` only |
 | Peer deps | `react ^18 \|\| ^19`, `react-dom ^18 \|\| ^19` (optional; not needed for `merslim/headless` or the command line) |
 | Mermaid | **none** — parsers and renderers are native |
@@ -23,7 +23,9 @@ Mermaid is great, but it's heavy, opaque, and not easy to extend. `merslim` re-i
 - A pluggable renderer registry. Diagrams are React components; lazy-loaded by type so you only pay for what you use.
 - A serializer that walks the live DOM, inlines `getComputedStyle()` values onto a clone, and emits a self-contained SVG that opens identically in browsers, Inkscape, and Office.
 - Warnings with line numbers for anything the parser skips, so generated diagrams can be checked and corrected automatically.
-- Four [looks](#looks) (default, hand-drawn sketch, technical, presentation) for every diagram type. The builders are plain functions that return SVG strings, easy to fork.
+- Four [looks](#looks) (default, hand-drawn sketch, technical, presentation) for every diagram type, with your own [brand color](#brand-color) for slides.
+- [Highlighting](#highlight) of single items or whole paths, such as the critical ones in a flowchart, while the rest fades.
+- Builders that are plain functions returning SVG strings, easy to fork.
 
 ## Supported diagram types
 
@@ -111,6 +113,10 @@ or `null` if parsing fails, and `svgFromIR(ir)` starts from an IR.
 npx merslim render diagram.mmd -o diagram.svg   # or -o diagram.txt for text
 npx merslim check diagram.mmd                   # report problems, draw nothing
 cat diagram.mmd | npx merslim render - --dark > diagram.svg
+
+# For a slide: brand color, and two critical paths
+npx merslim render diagram.mmd -o slide.svg --look presentation --accent "#0b6e4f" \
+  --highlight "Order --> Pay --> Ship" --highlight "Order --> Reserve stock --> Ship"
 ```
 
 Problems go to stderr as `diagram.mmd:7: warning: ...`. `--strict` writes
@@ -330,9 +336,11 @@ here:
 config:
   highlight:
     - Order --> Pay --> Ship
-    - Order --> Reserve --> Ship
+    - Order --> Reserve stock --> Ship
 ---
 ```
+
+![A flowchart with two critical paths highlighted: both routes from Order to Ship stay strong, Refund and Back-order fade](https://raw.githubusercontent.com/emtyty/merslim/main/docs/looks/paths.svg)
 
 A path keeps its nodes and only the lines along it. Steps in between may be left
 out: the shortest way is taken, along the arrows if there is one. Name a step to
@@ -399,7 +407,8 @@ useEffect(() => watchDarkMode(setDark), []);
 | `sequenceToSvg(ir, opts)` | — |
 
 For any type: `renderDiagram(source, opts)`, `sourceToSvg(source, opts)` and
-`svgFromIR(ir, opts)`. `highlightLabels(ir)` lists what `highlight` can name.
+`svgFromIR(ir, opts)`. `highlightLabels(ir)` lists what `highlight` can name,
+and `highlightProblems(ir, highlight)` tells which entries match nothing.
 
 Plus the chart-shaped diagrams which never need positions:
 `buildPieSvg`, `buildQuadrantSvg`, `buildXYChartSvg`, `buildJourneySvg`, `buildGanttSvg`,
@@ -437,8 +446,8 @@ self-contained SVG string with `role="img"` and an `aria-label`.
 ## Examples
 
 - [`examples/playground/`](./examples/playground/) — Vite + React playground
-  with all 15 diagram types, a live source editor, look picker, dark-mode toggle, and
-  the export toolbar (SVG + PNG + ASCII). `npm install && npm run dev` (or
+  with all 15 diagram types, a live source editor, look, brand color and highlight
+  pickers, dark-mode toggle, and the export toolbar (SVG + PNG + ASCII). `npm install && npm run dev` (or
   `npm run build` for a static `dist/` that opens directly from `file://`).
 - [`examples/headless/`](./examples/headless/) — Node script that emits one
   self-contained SVG **and** one Unicode-box-drawing `.txt` per diagram
