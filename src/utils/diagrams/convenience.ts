@@ -6,7 +6,8 @@
 import { asciiFromIR } from './asciiSource';
 import { layoutFlowchart } from './layout/dagreLayout';
 import { applyLook, isRightAngled, type DiagramLook } from './look';
-import { findLabel, isNone, parseAccent } from './presentation';
+import { canHighlight, findLabel, itemLabels } from './highlight';
+import { parseAccent } from './presentation';
 import { parseToIR } from './parser';
 import { sequenceToSvg } from './sequenceSvg';
 import {
@@ -26,7 +27,7 @@ import {
   palette,
   stateToSvg,
 } from './svgBuilders';
-import { barNames, buildXYChartSvg } from './xyChart';
+import { buildXYChartSvg, xyChartLabels } from './xyChart';
 import type { DiagramIR, DiagramType, FlowchartIR, ParseWarning } from './types';
 
 export { classToSvg, erToSvg, mindmapToSvg, sequenceToSvg, stateToSvg };
@@ -38,8 +39,7 @@ export interface SvgOptions {
   /** Brand color for the `presentation` look: hex, `rgb()` or a basic color
    *  name. Default: what the source asks for, else navy. */
   accent?: string;
-  /** Label of the bar or pie slice to highlight in the `presentation` look, or
-   *  `none`. Default: what the source
+  /** Label of what to highlight in the `presentation` look, or `none`. Default: what the source
    *  asks for, else the largest. */
   highlight?: string;
   /** Outer canvas padding around the drawing. */
@@ -105,12 +105,16 @@ function withTitle(svg: string, title: string, dark: boolean, look?: DiagramLook
     .replace(/<\/svg>\s*$/, () => `${heading}</svg>`);
 }
 
+/** Labels that `highlight` can name in this diagram. */
+export function highlightLabels(ir: DiagramIR): string[] {
+  return ir.type === 'xychart' ? xyChartLabels(ir) : itemLabels(ir);
+}
+
 /** Why nothing gets highlighted, if that is so. */
 function highlightProblem(ir: DiagramIR, wanted: string): string | undefined {
-  const names = ir.type === 'pie' ? ir.slices.map((s) => s.label) : ir.type === 'xychart' ? barNames(ir) : [];
-  if (isNone(names, wanted) || findLabel(names, wanted).length > 0) return undefined;
-  if (names.length === 0) return `Highlight "${wanted}" has no effect: only bars and pie slices can be highlighted`;
-  return `Highlight "${wanted}" is not in the chart, so nothing is highlighted`;
+  const found = ir.type === 'xychart' ? findLabel(xyChartLabels(ir), wanted).length > 0 : canHighlight(ir, wanted);
+  if (found || wanted.trim().toLowerCase() === 'none') return undefined;
+  return `Highlight "${wanted}" does not name anything that can be highlighted here`;
 }
 
 export type RenderResult =

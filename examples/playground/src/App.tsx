@@ -4,6 +4,7 @@ import {
   DiagramRenderer,
   asciiFromIR,
   bootstrapDiagramRenderers,
+  highlightLabels,
   isDarkMode,
   parseToIR,
   watchDarkMode,
@@ -59,12 +60,7 @@ export default function App() {
     setHighlight('');
   }
 
-  // What can be highlighted: pie slices, or the categories of a bar chart.
-  const labels = useMemo(() => {
-    if (ir?.type === 'pie') return [...new Set(ir.slices.map((s) => s.label))];
-    if (ir?.type === 'xychart' && ir.series.some((s) => s.kind === 'bar')) return [...new Set(ir.xAxis.categories ?? [])];
-    return [];
-  }, [ir]);
+  const labels = useMemo(() => (ir ? highlightLabels(ir) : []), [ir]);
   // Editing the source may remove the label.
   const chosen = highlight === 'none' || labels.includes(highlight) ? highlight : '';
 
@@ -115,7 +111,7 @@ export default function App() {
               {labels.map((l) => (
                 <option key={l}>{l}</option>
               ))}
-              <option value="none">None</option>
+              {!labels.includes('none') && <option value="none">None</option>}
             </select>
           </label>
         )}

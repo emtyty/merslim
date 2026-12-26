@@ -39,8 +39,7 @@ interface DiagramRendererProps {
   /** Brand color for the `presentation` look: hex, `rgb()` or a basic color
    *  name. Default: what the source asks for, else navy. */
   accent?: string;
-  /** Label of the bar or pie slice to highlight in the `presentation` look, or
-   *  `none`. Default: what the source
+  /** Label of what to highlight in the `presentation` look, or `none`. Default: what the source
    *  asks for, else the largest. */
   highlight?: string;
   /** Ref to populate with a RendererHandle so the export toolbar can grab the SVG. */

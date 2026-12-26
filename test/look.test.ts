@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { renderDiagram } from '../src/utils/diagrams/convenience';
+import { highlightLabels, renderDiagram } from '../src/utils/diagrams/convenience';
 import { layoutFlowchart } from '../src/utils/diagrams/layout/dagreLayout';
 import { flowchartNodeSize } from '../src/utils/diagrams/layout/flowchartGeometry';
-import { parseFlowchart } from '../src/utils/diagrams/parser';
+import { parseFlowchart, parseToIR } from '../src/utils/diagrams/parser';
 import { DEFAULT_ACCENT, brandFor, sliceFills } from '../src/utils/diagrams/presentation';
 import type { DiagramLook } from '../src/utils/diagrams/types';
 import { COMPAT_CORPUS } from './compatCorpus';
@@ -205,8 +205,82 @@ describe('presentation look', () => {
     it('warns when nothing can be highlighted', async () => {
       expect(await render(funnel, 'Wno')).toMatchObject({ marked: [false, false, false], warnings: [{ line: 1 }] });
       expect((await render(`---\nconfig:\n  highlight: Wno\n---\n${funnel}`)).warnings).toMatchObject([{ line: 3 }]);
-      expect((await render(flow, 'One')).warnings).toHaveLength(1);
+      expect((await render(flow, 'Nine')).warnings).toHaveLength(1);
       expect((await render('xychart-beta\nx-axis [a, b]\nline [1, 2]', 'a')).warnings).toHaveLength(1);
+    });
+  });
+
+  describe('highlighting in any diagram', () => {
+    const show = async (source: string, highlight?: string, dark = false) => {
+      const r = await renderDiagram(source, { look: 'presentation', highlight, dark });
+      if (!r.ok) throw new Error(r.error);
+      return r;
+    };
+    /** Fill of each text; faded texts all share one color. */
+    const strong = (svg: string) => [...parse(svg).querySelectorAll('text')].filter((t) => t.getAttribute('fill') !== '#475569').map((t) => t.textContent);
+
+    it.each(COMPAT_CORPUS.map((e) => [e.name, e.source]))('works for every label: %s', async (_name, source) => {
+      const parsed = await parseToIR(source);
+      if (!parsed.ok) throw new Error(parsed.error);
+      const plain = await show(source);
+      for (const label of highlightLabels(parsed.ir).slice(0, 4)) {
+        const r = await show(source, label);
+        expect(r.warnings).toEqual(plain.warnings);
+        expect(texts(r.output).sort()).toEqual(texts(plain.output).sort());
+        const doc = parse(r.output);
+        expect(doc.querySelector('parsererror')).toBeNull();
+        expect(r.output).not.toContain('class="faded"');
+        for (const [, id] of r.output.matchAll(/url\(#([^)]*)\)/g)) expect(doc.querySelectorAll(`[id="${id}"]`)).toHaveLength(1);
+      }
+      expect((await show(source, 'none')).warnings).toEqual(plain.warnings);
+    });
+
+    it.each([
+      ['flowchart', 'flowchart LR\nA[One] --> B[Two] --> C[Three]\nC --> D[Four]', 'One', ['One'], ['Two', 'Three', 'Four']],
+      ['flowchart by id', 'flowchart LR\nA[One] --> B[Two]', 'b', ['Two'], ['One']],
+      ['subgraph', 'flowchart LR\nsubgraph S[Sales]\nA[One] --> B[Two]\nend\nB --> C[Three]', 'Sales', ['One', 'Two'], ['Three']],
+      ['state', 'stateDiagram-v2\n[*] --> Idle\nIdle --> Busy', 'Busy', ['Busy'], ['Idle']],
+      ['class', 'classDiagram\nA <|-- B\nclass A\nclass B', 'A', ['A'], ['B']],
+      ['er', 'erDiagram\nCUSTOMER ||--o{ ORDER : places', 'ORDER', ['ORDER'], ['CUSTOMER']],
+      ['sequence', 'sequenceDiagram\nA->>B: ask\nB->>C: look\nNote over C: busy', 'A', ['A', 'ask'], ['C', 'look', 'busy']],
+      ['mindmap branch', 'mindmap\n  root\n    Left\n      Leaf\n    Right', 'Left', ['Left', 'Leaf'], ['root', 'Right']],
+      ['architecture', 'architecture-beta\nservice a(server)[Web]\nservice b(database)[Store]\na:R --> L:b', 'Web', ['Web'], ['Store']],
+      ['C4', 'C4Context\nPerson(a, "Client")\nSystem(b, "Bank")\nRel(a, b, "Uses")', 'Bank', ['Bank', 'Uses'], ['Client']],
+      ['quadrant', 'quadrantChart\nx-axis Low --> High\ny-axis Low --> High\nP: [0.2, 0.3]\nQ: [0.7, 0.8]', 'Q', ['Q'], ['P']],
+      ['timeline period', 'timeline\n2001 : First\n2002 : Second', '2002', ['Second'], ['First']],
+      ['git branch', 'gitGraph\ncommit id: "one"\nbranch dev\ncommit id: "two"', 'dev', ['dev', 'two'], ['main', 'one']],
+      ['journey section', 'journey\nsection Go\nWalk: 3: Me\nsection Stay\nSit: 5: Me', 'Go', ['Walk'], ['Sit']],
+      ['gantt', 'gantt\nAlpha :2026-01-01, 1d\nBeta :2026-01-02, 1d', 'Beta', ['Beta'], ['Alpha']],
+    ])('keeps what belongs to it: %s', async (_name, source, label, kept, gone) => {
+      const r = await show(source, label);
+      expect(r.warnings).toEqual([]);
+      const found = strong(r.output);
+      expect(found).toEqual(expect.arrayContaining(kept));
+      for (const t of gone) expect(found).not.toContain(t);
+    });
+
+    it('keeps the edges of the highlighted node', async () => {
+      const { output } = await show('flowchart LR\nA --> B --> C --> D', 'B');
+      expect([...output.matchAll(/marker-end="url\(#(.*?)\)"/g)].map((m) => m[1]).sort()).toEqual(['arr', 'arr', 'arr-faded']);
+    });
+
+    it('highlights a whole series', async () => {
+      const source = 'xychart-beta\nx-axis [a, b]\nbar "Online" [5, 9]\nline "Target" [1, 2]';
+      const found = strong((await show(source, 'Target')).output);
+      expect(found).toContain('Target');
+      expect((await show(source, 'Target')).output).not.toBe((await show(source)).output);
+      expect((await show(source, 'Target')).warnings).toEqual([]);
+    });
+
+    it('keeps faded text readable', async () => {
+      const node = async (dark: boolean) => {
+        const { output } = await show('flowchart LR\nA[One] --> B[Two]', 'One', dark);
+        return output.match(/fill="(#\w+)" stroke="\1"[^>]*\/><text [^>]*fill="(#\w+)"[^>]*><tspan[^>]*>Two/)!;
+      };
+      for (const dark of [false, true]) {
+        const [, fill, text] = await node(dark);
+        expect(contrast(fill, text)).toBeGreaterThan(4);
+      }
     });
   });
 

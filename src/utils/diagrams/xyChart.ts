@@ -6,7 +6,8 @@
 import { displayWidth, padRight, truncate } from './ascii/textWidth';
 import { estimateTextWidth, splitOnBr, wrapText } from './layout/flowchartGeometry';
 import { TECHNICAL_SHADES, applyLook } from './look';
-import { fade, findLabel, soleMaximum } from './presentation';
+import { faded, findLabel } from './highlight';
+import { soleMaximum } from './presentation';
 import { escXml, palette, svgOpen, tspans, type BuildOptions } from './svgBuilders';
 import type { XYChartIR, XYChartSeries } from './types';
 import { MAX_VALUE } from './xyChartParser';
@@ -119,8 +120,12 @@ function nameAt({ categories, xRange }: Resolved, i: number, total: number): str
   return categories ? oneLine(categories[i]) : formatNumber(spread(xRange!, i, total), false);
 }
 
-/** Names of all bars, for picking one to highlight. */
-export function barNames(ir: XYChartIR): string[] {
+/** What can be highlighted: categories with bars, then whole series. */
+export function xyChartLabels(ir: XYChartIR): string[] {
+  return [...new Set([...barNames(ir), ...ir.series.flatMap((s) => (s.name ? [oneLine(s.name)] : []))])];
+}
+
+function barNames(ir: XYChartIR): string[] {
   const resolved = resolve(ir);
   return resolved.series.flatMap((s) => (s.kind === 'bar' ? s.values.map((_, i) => nameAt(resolved, i, s.values.length)) : []));
 }
@@ -263,12 +268,16 @@ export function buildXYChartSvg(ir: XYChartIR, options: BuildOptions = {}): stri
   const highlight = options.highlight;
   const anyChosen = highlight !== undefined && findLabel(barNames(ir), highlight).length > 0;
   const peak = single ? soleMaximum(bars[0].values) : -1;
+  // A category comes before a series of the same name.
+  const isNamed = (s: XYChartSeries) => !anyChosen && highlight !== undefined && findLabel([s.name ?? ''], highlight).length > 0;
+  const oneSeries = brand !== undefined && series.some((s) => s.name && isNamed(s));
+  const back = (s: XYChartSeries, markup: string) => (oneSeries && !isNamed(s) ? faded(markup) : markup);
   const barFill = (s: XYChartSeries, i: number, color: string): string => {
     if (!brand) return color;
     if (highlight === undefined) return i === peak ? brand.highlight.fill : color;
     const chosen = findLabel([nameOf(i, s.values.length)], highlight).length > 0;
     if (single) return chosen ? brand.highlight.fill : color;
-    return chosen || !anyChosen ? color : fade(color, options.dark ?? false);
+    return color;
   };
   let barIndex = 0;
   series.forEach((s, index) => {
@@ -281,7 +290,9 @@ export function buildXYChartSvg(ir: XYChartIR, options: BuildOptions = {}): stri
       const tip = up(Math.max(lo, Math.min(hi, v)));
       const cut = v < lo || v > hi;
       const d = barPath(across, from, thick, zero, tip, technical || cut ? 0 : 4);
-      parts.push(`<g>${tooltip(s, i, v)}<path d="${d}" fill="${barFill(s, i, color)}"${barOutline(color)}/></g>`);
+      const bar = `<g>${tooltip(s, i, v)}<path d="${d}" fill="${barFill(s, i, color)}"${barOutline(color)}/></g>`;
+      const behind = brand && !single && anyChosen && findLabel([nameOf(i, s.values.length)], highlight).length === 0;
+      parts.push(behind ? faded(bar) : back(s, bar));
       const label = s.labels?.[i] || (numbered ? formatNumber(v) : undefined);
       if (!label) return;
       const away = Math.sign(tip - zero) || (across ? 1 : -1);
@@ -299,6 +310,7 @@ export function buildXYChartSvg(ir: XYChartIR, options: BuildOptions = {}): stri
 
   series.forEach((s, index) => {
     if (s.kind !== 'line') return;
+    const first = parts.length;
     const { color, dash } = paint(index);
     const at = (i: number, v: number) => {
       const [a, b] = [along(i, s.values.length), up(v)];
@@ -331,6 +343,7 @@ export function buildXYChartSvg(ir: XYChartIR, options: BuildOptions = {}): stri
       parts.push(`<g>${tooltip(s, i, v)}<circle cx="${cx}" cy="${cy}" r="4.5" fill="${color}" stroke="${common.canvasBg}" stroke-width="2"/></g>`);
       if (label) labels.push(() => (across ? text([oneLine(label)], cx + 9, cy + 4, 'start', 11, ink) : text([oneLine(label)], cx, cy - 10, 'middle', 11, ink)));
     });
+    parts.push(back(s, parts.splice(first).join('')));
   });
   for (const draw of labels) draw();
 
@@ -363,10 +376,12 @@ export function buildXYChartSvg(ir: XYChartIR, options: BuildOptions = {}): stri
   rows.reverse().forEach((row, k) => {
     const y = top - k * 20;
     for (const { x, name, index } of row) {
+      const first = parts.length;
       const { color, dash } = paint(index);
       if (series[index].kind === 'bar') parts.push(`<rect x="${r2(x + 5)}" y="${y - 10}" width="12" height="12" rx="2" fill="${color}"${barOutline(color)}/>`);
       else parts.push(`<line x1="${r2(x)}" y1="${y - 4}" x2="${r2(x + 22)}" y2="${y - 4}" stroke="${color}" stroke-width="2.5"${dash}/>`);
       text([name], x + 28, y, 'start');
+      parts.push(back(series[index], parts.splice(first).join('')));
     }
   });
   if (ir.title) {

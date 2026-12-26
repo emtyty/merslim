@@ -8,11 +8,11 @@ import { svgStringToElement } from '../../utils/diagrams/svgBuilders';
 
 type SequenceRendererProps = RendererProps<'sequence'>;
 
-export default function SequenceRenderer({ ir, dark = false, look, accent, handleRef }: SequenceRendererProps) {
+export default function SequenceRenderer({ ir, dark = false, look, accent, highlight, handleRef }: SequenceRendererProps) {
   const theme = getDiagramTheme(dark);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const svg = useMemo(() => sequenceToSvg(ir, { dark, look, accent }), [ir, dark, look, accent]);
+  const svg = useMemo(() => sequenceToSvg(ir, { dark, look, accent, highlight }), [ir, dark, look, accent, highlight]);
 
   useEffect(() => {
     if (!handleRef) return;

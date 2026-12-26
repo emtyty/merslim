@@ -308,7 +308,9 @@ Charts change a little too. Bars show their values if there is room and no line
 runs across them, and the largest bar of a single series, or the largest slice
 of a pie with up to six, gets the highlight color.
 
-To make another point, name the bar or slice with `highlight`:
+### Highlight
+
+`presentation` can point at one thing in any diagram. Name it by its label:
 
 ```yaml
 ---
@@ -319,8 +321,25 @@ config:
 ```
 
 It is also an option and prop (`highlight: 'Won'`) and a flag (`--highlight Won`).
-With several series, the other bars fade instead. `none` highlights nothing, and
-a label that is not in the chart is reported in `warnings`.
+A bar or pie slice gets the highlight color. In other diagrams, and in charts
+with several series, everything else fades.
+
+| Diagram | What it can name |
+|---|---|
+| Flowchart, state, architecture, C4 | A node, or a group with all that is in it |
+| Class, ER | A class or table |
+| Sequence | A participant |
+| Mindmap | A branch |
+| Gantt, timeline, journey | A task or event, or a section |
+| Quadrant | A point |
+| Git graph | A branch |
+| XY chart | A category with bars, or a named series |
+| Pie | A slice |
+
+Edges and messages of the highlighted item stay strong too. Where labels are
+long, the id works as well. `none` turns off the automatic highlight, and a name
+that matches nothing is reported in `warnings`. `highlightLabels(ir)` lists the
+labels of a diagram, for a picker.
 
 ## Dark mode
 
@@ -362,7 +381,7 @@ useEffect(() => watchDarkMode(setDark), []);
 | `sequenceToSvg(ir, opts)` | — |
 
 For any type: `renderDiagram(source, opts)`, `sourceToSvg(source, opts)` and
-`svgFromIR(ir, opts)`.
+`svgFromIR(ir, opts)`. `highlightLabels(ir)` lists what `highlight` can name.
 
 Plus the chart-shaped diagrams which never need positions:
 `buildPieSvg`, `buildQuadrantSvg`, `buildXYChartSvg`, `buildJourneySvg`, `buildGanttSvg`,

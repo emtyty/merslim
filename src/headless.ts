@@ -19,6 +19,7 @@ export {
   renderDiagram,
   sourceToSvg,
   svgFromIR,
+  highlightLabels,
   flowchartToSvg,
   sequenceToSvg,
   classToSvg,

@@ -3,7 +3,7 @@
 // Builders read them through `palette()`, so colors the author set with
 // `style` or `classDef` still win.
 
-import { contrast, formatColor, parseColor, type Rgba } from './look';
+import { DARK_CANVAS, LIGHT_CANVAS, contrast, formatColor, mix, parseColor, type Rgba } from './look';
 
 /** Used when no accent is given: a calm navy. */
 export const DEFAULT_ACCENT = '#1e4e8c';
@@ -37,17 +37,11 @@ export interface Brand {
 const WHITE: Rgba = [255, 255, 255, 1];
 const BLACK: Rgba = [0, 0, 0, 1];
 const SLATE: Rgba = [30, 41, 59, 1];
-const LIGHT_CANVAS = WHITE;
-const DARK_CANVAS: Rgba = [15, 23, 42, 1];
 
 /** An opaque hex color, or undefined when `color` cannot be read. */
 export function parseAccent(color: string): string | undefined {
   const c = parseColor(color);
   return c ? formatColor([c[0], c[1], c[2], 1]) : undefined;
-}
-
-function mix(a: Rgba, b: Rgba, t: number): Rgba {
-  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, 1];
 }
 
 /** Move `c` away from the canvas until it stands out by `ratio`. */
@@ -107,23 +101,6 @@ export function brandFor(accent: string | undefined, dark: boolean): Brand {
     grid: dark ? '#273449' : '#e8edf3',
     series: [strong, pop, shade(0.5), gray, shade(0.25), mix(pop, main, 0.45), [190, 80, 120, 1] as Rgba, mix(gray, main, 0.5)].map(line),
   };
-}
-
-const plain = (label: string) => label.replace(/<br\s*\/?>/gi, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
-
-/** Whether `wanted` turns highlighting off. A label of that name comes first. */
-export function isNone(names: string[], wanted: string): boolean {
-  return plain(wanted) === 'none' && !names.some((n) => plain(n) === 'none');
-}
-
-/** Positions of the label to highlight. Empty when there is none like it. */
-export function findLabel(names: string[], wanted: string): number[] {
-  return names.flatMap((n, i) => (plain(n) === plain(wanted) ? [i] : []));
-}
-
-/** A color stepping back behind the highlighted ones. */
-export function fade(fill: string, dark: boolean): string {
-  return formatColor(mix(parseColor(fill) ?? WHITE, dark ? DARK_CANVAS : LIGHT_CANVAS, 0.65));
 }
 
 /** One shade per slice. Highlights the slices at `chosen`, by default the

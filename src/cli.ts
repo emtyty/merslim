@@ -26,7 +26,8 @@ Options:
                         right angles) or presentation (solid brand colors)
       --accent <color>  Brand color for presentation, such as "#0f4c81"
       --highlight <label>
-                        Bar or pie slice to highlight in presentation, or none
+                        What to highlight in presentation, by its label,
+                        or none
       --strict          Fail, and write nothing, if there are warnings
   -h, --help            Show this help
   -v, --version         Show the version

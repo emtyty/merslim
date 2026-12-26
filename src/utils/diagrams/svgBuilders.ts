@@ -43,7 +43,8 @@ import type {
 } from './types';
 import { layoutFlowchart, routeFlowchartEdges } from './layout/dagreLayout';
 import { TECHNICAL_SHADES, TECHNICAL_TASKS, applyLook, isRightAngled, type DiagramLook } from './look';
-import { brandFor, brandText, findLabel, sliceFills, withShadow, type Brand, type Swatch } from './presentation';
+import { faded, findLabel, focusOn, sectionKey } from './highlight';
+import { brandFor, brandText, sliceFills, withShadow, type Brand, type Swatch } from './presentation';
 import {
   EDGE_LABEL_FONT_SIZE,
   EDGE_LABEL_LINE_HEIGHT,
@@ -181,6 +182,7 @@ export function palette({ dark = false, look, accent }: Pick<BuildOptions, 'dark
     common: {
       ...common,
       edgeColor: dark ? '#94a3b8' : '#64748b',
+      edgeLabel: common.text,
       edgeLabelBg: common.canvasBg,
       border: brand.border,
       subgraphBg: brand.soft.fill,
@@ -215,8 +217,7 @@ export interface BuildOptions {
   /** Brand color for the `presentation` look: hex, `rgb()` or a basic color
    *  name. Anything else falls back to navy. */
   accent?: string;
-  /** Label of the bar or pie slice to highlight in the `presentation` look, or
-   *  `none`. Default: the largest. */
+  /** Label of what to highlight in the `presentation` look, or `none`. Default: the largest. */
   highlight?: string;
   /** Edge paths from the layout, in edge order. Without them, edges run
    *  directly between the given node positions. */
@@ -252,6 +253,7 @@ export function buildFlowchartSvg(
   options: BuildOptions = {}
 ): string {
   const { common, byKind, brand } = palette(options);
+  const focus = focusOn(ir, options);
   const padding = options.padding ?? 40;
 
   const boxes = new Map<string, BBox>();
@@ -290,6 +292,7 @@ export function buildFlowchartSvg(
         width: e.kind === 'thick' ? 2.5 : 1.5,
         start: FLOW_MARKER[e.arrow?.source ?? 'none'],
         end: FLOW_MARKER[e.arrow?.target ?? 'arrow'],
+        faded: !focus.keeps(e.source, e.target),
       })),
       common,
     ),
@@ -300,7 +303,7 @@ export function buildFlowchartSvg(
     const box = boxes.get(node.id);
     if (!box) continue;
     const shape = buildFlowNode(node, box, applyStyle(byKind[node.kind], node.style), node.style);
-    parts.push(brand ? withShadow(shape, options.dark ?? false) : shape);
+    parts.push(focus.show(brand ? withShadow(shape, options.dark ?? false) : shape, node.id));
   }
 
   parts.push('</svg>');
@@ -353,6 +356,8 @@ interface DrawnEdge {
   /** Short texts next to each end (cardinalities). */
   startText?: string;
   endText?: string;
+  /** Steps back because something else is highlighted. */
+  faded?: boolean;
 }
 
 /** Text beside the line, just clear of the marker at that end. */
@@ -387,24 +392,26 @@ function roundCorners(points: Point[], radius: number): string | null {
 function drawEdges(edges: DrawnEdge[], common: PaletteCommon): string {
   const lines: string[] = [];
   const labels: string[] = [];
-  for (const e of edges) {
+  // Faded ones first, so that they never cross over the others.
+  for (const e of [...edges.filter((e) => e.faded), ...edges.filter((e) => !e.faded)]) {
     if (!e.route) continue;
+    const wrap = (markup: string) => (e.faded ? faded(markup) : markup);
     const { points, label: at } = e.route;
     const d = (common.edgeRadius && roundCorners(points, common.edgeRadius)) || e.route.d;
     const dash = e.dash ? ` stroke-dasharray="${e.dash}"` : '';
     const start = e.start ? ` marker-start="url(#${e.start})"` : '';
     const end = e.end ? ` marker-end="url(#${e.end})"` : '';
-    lines.push(`<path d="${d}" stroke="${common.edgeColor}" stroke-width="${(e.width ?? 1.5) * (common.edgeScale ?? 1)}" fill="none"${dash}${start}${end}/>`);
-    labels.push(endText(e.startText, points[0], points[1], common));
-    labels.push(endText(e.endText, points[points.length - 1], points[points.length - 2], common));
+    lines.push(wrap(`<path d="${d}" stroke="${common.edgeColor}" stroke-width="${(e.width ?? 1.5) * (common.edgeScale ?? 1)}" fill="none"${dash}${start}${end}/>`));
+    labels.push(wrap(endText(e.startText, points[0], points[1], common)));
+    labels.push(wrap(endText(e.endText, points[points.length - 1], points[points.length - 2], common)));
     if (!e.label) continue;
     const text = edgeLabelLines(e.label);
     const { width, height } = edgeLabelSize(e.label);
     const y = at.y - ((text.length - 1) * EDGE_LABEL_LINE_HEIGHT) / 2 + 4;
-    labels.push(
+    labels.push(wrap(
       `<rect x="${at.x - width / 2}" y="${at.y - height / 2}" width="${width}" height="${height}" fill="${common.edgeLabelBg}" rx="3"/>` +
         `<text x="${at.x}" y="${y}" text-anchor="middle" font-size="${EDGE_LABEL_FONT_SIZE}" font-weight="500" fill="${common.edgeLabel}">${text.length === 1 ? escXml(text[0]) : tspans(text, at.x, EDGE_LABEL_LINE_HEIGHT)}</text>`,
-    );
+    ));
   }
   return lines.join('') + labels.join('');
 }
@@ -572,6 +579,7 @@ export function buildStateSvg(
   options: BuildOptions = {}
 ): string {
   const { common, brand } = palette(options);
+  const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
   const padding = options.padding ?? 40;
 
@@ -612,14 +620,14 @@ export function buildStateSvg(
     );
   }
 
-  parts.push(drawEdges(ir.transitions.map((t, i) => ({ route: routes[i], label: t.label, end: 'arr' })), common));
+  parts.push(drawEdges(ir.transitions.map((t, i) => ({ route: routes[i], label: t.label, end: 'arr', faded: !focus.keeps(t.source, t.target) })), common));
 
   // Non-composite states
   for (const s of ir.states) {
     if (s.kind === 'composite') continue;
     const box = boxes.get(s.id);
     if (!box) continue;
-    parts.push(buildStateBox(s, box, common, dark, brand));
+    parts.push(focus.show(buildStateBox(s, box, common, dark, brand), s.id));
   }
 
   parts.push('</svg>');
@@ -717,6 +725,7 @@ export function buildClassSvg(
   options: BuildOptions = {}
 ): string {
   const { common, brand } = palette(options);
+  const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
   const padding = options.padding ?? 40;
 
@@ -749,6 +758,7 @@ export function buildClassSvg(
           end: flipped ? tail : head,
           startText: flipped ? rel.targetCardinality : rel.sourceCardinality,
           endText: flipped ? rel.sourceCardinality : rel.targetCardinality,
+          faded: !focus.keeps(rel.source, rel.target),
         };
       }),
       common,
@@ -759,7 +769,7 @@ export function buildClassSvg(
   for (const cls of ir.classes) {
     const p = positions.get(cls.id);
     if (!p) continue;
-    parts.push(buildClassNode(cls, p, common, dark, brand));
+    parts.push(focus.show(buildClassNode(cls, p, common, dark, brand), cls.id));
   }
 
   parts.push('</svg>');
@@ -878,6 +888,7 @@ export function buildErSvg(
   options: BuildOptions = {}
 ): string {
   const { common, brand } = palette(options);
+  const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
   const headerBg = brand?.tints[0].fill ?? (dark ? '#1e293b' : '#f8fafc');
   const padding = options.padding ?? 40;
@@ -906,6 +917,7 @@ export function buildErSvg(
         dash: rel.identifying ? undefined : '5 4',
         start: rel.cardinality && ER_MARKER[rel.cardinality.from],
         end: rel.cardinality ? ER_MARKER[rel.cardinality.to] : 'arr',
+        faded: !focus.keeps(rel.fromTable, rel.toTable),
       })),
       common,
     ),
@@ -934,19 +946,20 @@ export function buildErSvg(
     const c1x = goRight ? fx + cp : fx - cp;
     const c2x = goRight ? tx - cp : tx + cp;
     const d = options.look === 'technical' ? `H ${(fx + tx) / 2} V ${ty} H ${tx}` : `C ${c1x} ${fy}, ${c2x} ${ty}, ${tx} ${ty}`;
-    parts.push(`<path d="M ${fx} ${fy} ${d}" stroke="${common.edgeColor}" stroke-width="${1.4 * (common.edgeScale ?? 1)}" fill="none" stroke-dasharray="5 4" marker-end="url(#arr)"/>`);
+    parts.push(focus.show(`<path d="M ${fx} ${fy} ${d}" stroke="${common.edgeColor}" stroke-width="${1.4 * (common.edgeScale ?? 1)}" fill="none" stroke-dasharray="5 4" marker-end="url(#arr)"/>`, rel.fromTable, rel.toTable));
     const lx = (fx + tx) / 2;
     const ly = (fy + ty) / 2 - 5;
     const labelText = fromColIdx >= 0 ? 'FK' : rel.fromCol;
     const labelLines = splitOnBr(labelText);
     const labelY = ly - (labelLines.length - 1) * 5;
-    parts.push(`<text x="${lx}" y="${labelY}" font-size="9" font-style="italic" fill="${common.subtle}" text-anchor="middle">${tspans(labelLines, lx, 10)}</text>`);
+    parts.push(focus.show(`<text x="${lx}" y="${labelY}" font-size="9" font-style="italic" fill="${common.subtle}" text-anchor="middle">${tspans(labelLines, lx, 10)}</text>`, rel.fromTable, rel.toTable));
   }
 
   // Tables
   for (const table of ir.schema.tables) {
     const p = positions.get(table.name);
     if (!p) continue;
+    const first = parts.length;
     parts.push(`<g transform="translate(${p.x},${p.y})">`);
     const card = `<rect width="${p.width}" height="${p.height}" rx="8" fill="${dark ? '#0f172a' : '#ffffff'}"/>`;
     parts.push(brand ? withShadow(card, dark) : card);
@@ -970,6 +983,7 @@ export function buildErSvg(
       parts.push(`<text x="${p.width - 12}" y="${textY}" text-anchor="end" font-family='${MONO_FAMILY}' font-size="10" fill="${common.subtle}">${escXml(col.type)}</text>`);
     }
     parts.push('</g>');
+    parts.push(focus.show(parts.splice(first).join(''), table.name));
   }
 
   parts.push('</svg>');
@@ -1028,6 +1042,7 @@ export function buildMindmapSvg(
   options: BuildOptions = {}
 ): string {
   const { common, brand } = palette(options);
+  const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
   const padding = options.padding ?? 60;
 
@@ -1063,7 +1078,7 @@ export function buildMindmapSvg(
       // Turn half way through the gap between the two columns.
       const turn = tx > fx ? (p.x + p.width + cp.x) / 2 : (p.x + cp.x + cp.width) / 2;
       const d = options.look === 'technical' ? `H ${turn} V ${ty} H ${tx}` : `C ${c1x} ${fy}, ${c2x} ${ty}, ${tx} ${ty}`;
-      parts.push(`<path d="M ${fx} ${fy} ${d}" stroke="${common.edgeColor}" stroke-width="${1.5 * (common.edgeScale ?? 1)}" fill="none"/>`);
+      parts.push(focus.show(`<path d="M ${fx} ${fy} ${d}" stroke="${common.edgeColor}" stroke-width="${1.5 * (common.edgeScale ?? 1)}" fill="none"/>`, c.id));
       collect(c);
     }
   };
@@ -1097,6 +1112,7 @@ export function buildMindmapSvg(
     const c = palettes[Math.min(p.depth, palettes.length - 1)];
     const isRoot = p.depth === 0;
     const lines = wrapText(node.label, MINDMAP_WRAP);
+    const first = parts.length;
     const radius = node.shape === 'circle' ? Math.min(p.width, p.height) / 2 : node.shape === 'rounded' ? 999 : node.shape === 'square' ? 4 : 12;
     // Dark fills are translucent; back them so the connectors stay hidden.
     if (dark) parts.push(`<rect x="${p.x}" y="${p.y}" width="${p.width}" height="${p.height}" rx="${radius}" ry="${radius}" fill="${common.canvasBg}"/>`);
@@ -1105,6 +1121,7 @@ export function buildMindmapSvg(
     parts.push(
       `<text x="${p.x + p.width / 2}" y="${p.y + p.height / 2 + 4 - (lines.length - 1) * 8}" text-anchor="middle" font-size="${isRoot ? 14 : 12}" font-weight="${isRoot ? 700 : 500}" fill="${c.text}">${lines.length === 1 ? escXml(lines[0]) : tspans(lines, p.x + p.width / 2, 16)}</text>`
     );
+    parts.push(focus.show(parts.splice(first).join(''), node.id));
     for (const child of node.children) renderNode(child);
   };
   renderNode(ir.root);
@@ -1175,6 +1192,7 @@ export function mindmapToSvg(ir: MindmapIR, options: BuildOptions = {}): string 
 
 export function buildGanttSvg(ir: GanttDiagramIR, options: BuildOptions = {}): string {
   const { common, brand } = palette(options);
+  const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
   const padding = options.padding ?? 24;
   if (ir.tasks.length === 0) return svgOpen(0, 0, 200, 60, common.canvasBg) + '</svg>';
@@ -1249,6 +1267,7 @@ export function buildGanttSvg(ir: GanttDiagramIR, options: BuildOptions = {}): s
     parts.push(`<text x="${padding + 8}" y="${cy + 16}" font-size="11" font-weight="600" fill="${common.text}">${escXml(section)}</text>`);
     cy += sectionHeaderH;
     for (const t of tasks) {
+      const first = parts.length;
       const x1 = timeToX(new Date(t.start).getTime());
       const x2 = timeToX(new Date(t.end).getTime());
       const c = (options.look === 'technical' && TECHNICAL_TASKS[t.status]) || (colors[t.status] ?? colors.default);
@@ -1261,6 +1280,7 @@ export function buildGanttSvg(ir: GanttDiagramIR, options: BuildOptions = {}): s
         const w = Math.max(4, x2 - x1);
         parts.push(`<rect x="${x1}" y="${cy + 6}" width="${w}" height="${rowH - 12}" rx="4" fill="${c.fill}" stroke="${c.stroke}" stroke-width="1"/>`);
       }
+      parts.push(focus.show(parts.splice(first).join(''), t));
       cy += rowH;
     }
   }
@@ -1273,6 +1293,7 @@ export function buildGanttSvg(ir: GanttDiagramIR, options: BuildOptions = {}): s
 
 export function buildTimelineSvg(ir: TimelineIR, options: BuildOptions = {}): string {
   const { common, brand } = palette(options);
+  const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
   const padding = options.padding ?? 24;
 
@@ -1323,6 +1344,7 @@ export function buildTimelineSvg(ir: TimelineIR, options: BuildOptions = {}): st
     } else {
       const e = r.data as (typeof ir.events)[number];
       const color = sectionColors[Math.max(0, sectionIndex) % sectionColors.length];
+      const first = parts.length;
       // Period dot
       parts.push(`<circle cx="${lineX}" cy="${cy + eventH / 2}" r="6" fill="${color}" stroke="${common.canvasBg}" stroke-width="2"/>`);
       parts.push(`<text x="${lineX - 12}" y="${cy + eventH / 2 + 4}" text-anchor="end" font-size="11" font-weight="600" fill="${common.text}">${escXml(e.period)}</text>`);
@@ -1334,6 +1356,7 @@ export function buildTimelineSvg(ir: TimelineIR, options: BuildOptions = {}): st
       for (let i = 0; i < Math.min(lines.length, 3); i++) {
         parts.push(`<text x="${eventBoxX + 12}" y="${cy + 22 + i * 14}" font-size="11" fill="${common.text}">${escXml(lines[i])}</text>`);
       }
+      parts.push(focus.show(parts.splice(first).join(''), e));
       cy += eventH;
     }
   }
@@ -1426,6 +1449,7 @@ export function buildPieSvg(ir: PieChartIR, options: BuildOptions = {}): string 
 
 export function buildQuadrantSvg(ir: QuadrantChartIR, options: BuildOptions = {}): string {
   const { common, brand } = palette(options);
+  const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
   const padding = options.padding ?? 60;
   const titleH = ir.title ? 32 : 0;
@@ -1486,8 +1510,9 @@ export function buildQuadrantSvg(ir: QuadrantChartIR, options: BuildOptions = {}
   for (const p of ir.points) {
     const px = x0 + p.x * chartW;
     const py = y0 + (1 - p.y) * chartH; // y is inverted (1 = top)
-    parts.push(`<circle cx="${px}" cy="${py}" r="6" fill="${brand?.ink ?? '#3b82f6'}" stroke="${common.canvasBg}" stroke-width="2"/>`);
-    parts.push(`<text x="${px}" y="${py - 12}" text-anchor="middle" font-size="11" font-weight="500" fill="${common.text}">${escXml(p.label)}</text>`);
+    const dot = `<circle cx="${px}" cy="${py}" r="6" fill="${brand?.ink ?? '#3b82f6'}" stroke="${common.canvasBg}" stroke-width="2"/>`;
+    const label = `<text x="${px}" y="${py - 12}" text-anchor="middle" font-size="11" font-weight="500" fill="${common.text}">${escXml(p.label)}</text>`;
+    parts.push(focus.show(dot + label, p));
   }
 
   parts.push('</svg>');
@@ -1498,6 +1523,7 @@ export function buildQuadrantSvg(ir: QuadrantChartIR, options: BuildOptions = {}
 
 export function buildJourneySvg(ir: JourneyIR, options: BuildOptions = {}): string {
   const { common, brand } = palette(options);
+  const focus = focusOn(ir, options);
   const padding = options.padding ?? 40;
   const titleH = ir.title ? 32 : 0;
   const SECTION_HEADER_H = 32;
@@ -1538,6 +1564,7 @@ export function buildJourneySvg(ir: JourneyIR, options: BuildOptions = {}): stri
     parts.push(`<text x="${padding + 10}" y="${cy - 12}" font-size="12" font-weight="600" fill="${common.text}">${escXml(section.title)}</text>`);
 
     section.tasks.forEach((task) => {
+      const first = parts.length;
       // Task label on left
       parts.push(`<text x="${padding + 10}" y="${cy + TASK_H / 2 + 4}" font-size="12" fill="${common.text}">${escXml(task.label)}</text>`);
       // Score dot on the score axis
@@ -1553,6 +1580,7 @@ export function buildJourneySvg(ir: JourneyIR, options: BuildOptions = {}): stri
         const actorsText = task.actors.join(', ');
         parts.push(`<text x="${dotX + 14}" y="${dotY + 4}" font-size="10" fill="${common.subtle}">${escXml(actorsText)}</text>`);
       }
+      parts.push(focus.show(parts.splice(first).join(''), task));
       cy += TASK_H;
     });
     cy += SECTION_HEADER_H;
@@ -1592,6 +1620,7 @@ function archTint(icon: string | undefined, dark: boolean): { fill: string; bord
 
 export function buildArchitectureSvg(ir: ArchitectureIR, options: BuildOptions = {}): string {
   const { common, brand } = palette(options);
+  const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
   const padding = options.padding ?? 40;
 
@@ -1655,6 +1684,7 @@ export function buildArchitectureSvg(ir: ArchitectureIR, options: BuildOptions =
           label: e.label,
           start: flipped[i] ? atTarget : atSource,
           end: flipped[i] ? atSource : atTarget,
+          faded: !focus.keeps(e.source, e.target),
         };
       }),
       common,
@@ -1666,6 +1696,7 @@ export function buildArchitectureSvg(ir: ArchitectureIR, options: BuildOptions =
     if (n.kind !== 'service') continue;
     const b = abs.get(n.id);
     if (!b) continue;
+    const first = parts.length;
     const solid = brand?.tints[0];
     const tint = solid ? { fill: solid.fill, border: solid.fill } : archTint(n.icon, dark);
     const badge = brand?.tints[3] ?? { fill: tint.border, text: '#ffffff' };
@@ -1678,6 +1709,7 @@ export function buildArchitectureSvg(ir: ArchitectureIR, options: BuildOptions =
       parts.push(`<text x="${b.x + b.width / 2}" y="${b.y + 26}" text-anchor="middle" font-size="9" font-weight="700" fill="${badge.text}">${escXml(short)}</text>`);
     }
     parts.push(`<text x="${b.x + b.width / 2}" y="${b.y + 56}" text-anchor="middle" font-size="12" font-weight="600" fill="${solid?.text ?? common.text}">${escXml(n.label)}</text>`);
+    parts.push(focus.show(parts.splice(first).join(''), n.id));
   }
 
   parts.push('</svg>');
@@ -1752,6 +1784,7 @@ function c4BadgeLabel(kind: C4ElementKind): string {
 
 export function buildC4Svg(ir: C4IR, options: BuildOptions = {}): string {
   const { common, brand } = palette(options);
+  const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
   const padding = options.padding ?? 40;
   const titleH = ir.title ? 32 : 0;
@@ -1813,14 +1846,14 @@ export function buildC4Svg(ir: C4IR, options: BuildOptions = {}): string {
     );
   }
 
-  parts.push(drawEdges(flow.edges.map((e, i) => ({ route: edgeRoutes[i], label: e.label, end: 'arr' })), common));
+  parts.push(drawEdges(flow.edges.map((e, i) => ({ route: edgeRoutes[i], label: e.label, end: 'arr', faded: !focus.keeps(e.source, e.target) })), common));
 
   // Elements (non-boundaries)
   for (const el of nonBoundary) {
     const p = positions.get(el.id);
     if (!p) continue;
     const element = buildC4Element(el, p, dark, brand);
-    parts.push(brand ? withShadow(element, dark) : element);
+    parts.push(focus.show(brand ? withShadow(element, dark) : element, el.id));
   }
 
   parts.push('</svg>');
@@ -1885,6 +1918,7 @@ interface GitCommit {
 
 export function buildGitGraphSvg(ir: GitGraphIR, options: BuildOptions = {}): string {
   const { common, brand } = palette(options);
+  const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
   const padding = options.padding ?? 40;
   const titleH = ir.title ? 32 : 0;
@@ -1968,17 +2002,20 @@ export function buildGitGraphSvg(ir: GitGraphIR, options: BuildOptions = {}): st
   }
   // Branch labels at top
   for (const b of branchOrder) {
+    const first = parts.length;
     const x = branchX(b);
     const y = padding + titleH + 16;
     parts.push(`<text x="${x}" y="${y}" text-anchor="middle" font-size="11" font-weight="700" fill="${branchColor(b)}">${escXml(b)}</text>`);
     // Branch swim-line
     parts.push(`<line x1="${x}" y1="${y + 8}" x2="${x}" y2="${height - padding}" stroke="${branchColor(b)}" stroke-width="2" opacity="0.3"/>`);
+    parts.push(focus.show(parts.splice(first).join(''), b));
   }
 
   // Parent connections
   for (const c of commits) {
     const cp = commitPositions.get(c.id);
     if (!cp) continue;
+    const first = parts.length;
     for (const pid of c.parents) {
       const pp = commitPositions.get(pid);
       if (!pp) continue;
@@ -1992,12 +2029,14 @@ export function buildGitGraphSvg(ir: GitGraphIR, options: BuildOptions = {}): st
         parts.push(`<path d="M ${pp.x} ${pp.y} C ${pp.x} ${midY}, ${cp.x} ${midY}, ${cp.x} ${cp.y}" stroke="${stroke}" stroke-width="2" fill="none"/>`);
       }
     }
+    parts.push(focus.show(parts.splice(first).join(''), c.branch));
   }
 
   // Commit nodes
   for (const c of commits) {
     const cp = commitPositions.get(c.id);
     if (!cp) continue;
+    const first = parts.length;
     const color = branchColor(c.branch);
     const r = 9;
     if (c.type === 'REVERSE') {
@@ -2018,6 +2057,7 @@ export function buildGitGraphSvg(ir: GitGraphIR, options: BuildOptions = {}): st
       parts.push(`<rect x="${tagX}" y="${cp.y - 8}" width="${c.tag.length * 6.5 + 12}" height="16" rx="3" fill="${color}" opacity="${brand ? 1 : 0.85}"/>`);
       parts.push(`<text x="${tagX + 6}" y="${cp.y + 4}" font-size="10" font-weight="700" fill="${brand ? brandText(color) : '#ffffff'}">${escXml(c.tag)}</text>`);
     }
+    parts.push(focus.show(parts.splice(first).join(''), c.branch));
   }
 
   parts.push('</svg>');

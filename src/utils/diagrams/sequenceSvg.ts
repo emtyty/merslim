@@ -5,6 +5,7 @@
 
 import { applyLook } from './look';
 import { estimateTextWidth, wrapText } from './layout/flowchartGeometry';
+import { focusOn } from './highlight';
 import { withShadow } from './presentation';
 import { arrowDef, escXml, palette, svgOpen, tspans, type BuildOptions } from './svgBuilders';
 import type { SequenceIR, SequenceMessage, SequenceNote } from './types';
@@ -37,6 +38,7 @@ export function sequenceToSvg(ir: SequenceIR, options: BuildOptions = {}): strin
   const dark = options.dark ?? false;
   const padding = options.padding ?? 32;
   const { common, brand } = palette(options);
+  const focus = focusOn(ir, options);
   const c = {
     line: dark ? '#94a3b8' : '#64748b',
     life: brand?.border ?? (dark ? '#475569' : '#cbd5e1'),
@@ -232,12 +234,15 @@ export function sequenceToSvg(ir: SequenceIR, options: BuildOptions = {}): strin
   let y = headTop + headH + 8;
   ir.steps.forEach((step, i) => {
     stepY[i] = y;
+    const first = messages.length;
     switch (step.kind) {
       case 'message':
         y = drawMessage(step, i, y);
+        messages.push(focus.show(messages.splice(first).join(''), step.from, step.to));
         break;
       case 'note':
         y = drawNote(step, i, y);
+        messages.push(focus.show(messages.splice(first).join(''), ...step.participants));
         break;
       case 'block-start': {
         const label = block(step.label, 60);
@@ -281,9 +286,9 @@ export function sequenceToSvg(ir: SequenceIR, options: BuildOptions = {}): strin
   if (title) {
     parts.push(textAt(title, (minX + maxX) / 2, 14, `text-anchor="middle" font-size="15" font-weight="600" fill="${common.text}"`, 20));
   }
-  for (const x of xs) {
-    parts.push(`<line x1="${x}" x2="${x}" y1="${headTop + headH}" y2="${footTop}" stroke="${c.life}" stroke-width="1" stroke-dasharray="4 4"/>`);
-  }
+  xs.forEach((x, i) => {
+    parts.push(focus.show(`<line x1="${x}" x2="${x}" y1="${headTop + headH}" y2="${footTop}" stroke="${c.life}" stroke-width="1" stroke-dasharray="4 4"/>`, ir.participants[i].id));
+  });
   // Frames close inside out; paint the outer ones first.
   parts.push(...frames.reverse());
   activations.forEach((a, i) => {
@@ -291,17 +296,18 @@ export function sequenceToSvg(ir: SequenceIR, options: BuildOptions = {}): strin
     if (p === undefined || stepY[a.from] === undefined) return;
     const x = xs[p] - BAR_W / 2 + (depthOf[i] * BAR_W) / 2;
     const h = Math.max(12, (stepY[a.to] ?? stepY[a.from]) - stepY[a.from]);
-    parts.push(`<rect x="${x}" y="${stepY[a.from]}" width="${BAR_W}" height="${h}" rx="2" fill="${c.tab}" stroke="${c.line}" stroke-width="1"/>`);
+    parts.push(focus.show(`<rect x="${x}" y="${stepY[a.from]}" width="${BAR_W}" height="${h}" rx="2" fill="${c.tab}" stroke="${c.line}" stroke-width="1"/>`, a.participant));
   });
   parts.push(...frameLabels, ...messages);
   for (const top of [headTop, footTop]) {
-    ir.participants.forEach((_, i) => {
+    ir.participants.forEach((p, i) => {
       const lines = heads[i].text.length;
       const head = `<rect x="${xs[i] - headW[i] / 2}" y="${top}" width="${headW[i]}" height="${headH}" rx="6" fill="${c.head}" stroke="${c.headBorder}" stroke-width="1"/>`;
-      parts.push(
+      parts.push(focus.show(
         (brand ? withShadow(head, dark) : head) +
           textAt(heads[i], xs[i], top + headH / 2 + 4 - ((lines - 1) * HEAD_LINE_H) / 2, `text-anchor="middle" font-size="12" font-weight="600" fill="${c.headText}"`, HEAD_LINE_H),
-      );
+        p.id,
+      ));
     });
   }
   parts.push('</svg>');

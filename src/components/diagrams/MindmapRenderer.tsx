@@ -8,11 +8,11 @@ import { svgStringToElement } from '../../utils/diagrams/svgBuilders';
 
 type MindmapRendererProps = RendererProps<'mindmap'>;
 
-export default function MindmapRenderer({ ir, dark = false, look, accent, handleRef }: MindmapRendererProps) {
+export default function MindmapRenderer({ ir, dark = false, look, accent, highlight, handleRef }: MindmapRendererProps) {
   const theme = getDiagramTheme(dark);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const svg = useMemo(() => mindmapToSvg(ir, { dark, look, accent }), [ir, dark, look, accent]);
+  const svg = useMemo(() => mindmapToSvg(ir, { dark, look, accent, highlight }), [ir, dark, look, accent, highlight]);
 
   useEffect(() => {
     if (!handleRef) return;
