@@ -148,6 +148,10 @@ function sketchTag(name: string, attrs: Attrs, { dark, inDefs, selfClosed }: Tag
   mapColor(attrs, 'stroke', (c) => strengthen(c, dark, dark ? 0.85 : 0.72));
   if (inDefs) {
     mapColor(attrs, 'fill', (c) => strengthen(c, dark, dark ? 0.85 : 0.72));
+    // Arrowheads: uneven, and free to lean out of their box a little.
+    if (name === 'marker') attrs.set('overflow', 'visible');
+    const head = name === 'path' ? parsePath(attrs.get('d') ?? '') : null;
+    if (head) attrs.set('d', wobble(head, seeded([...attrs].join()), 0.7) + (isClosed(head) ? 'Z' : ''));
     return writeTag(name, attrs, selfClosed);
   }
   const stroke = attrs.get('stroke');
@@ -160,7 +164,9 @@ function sketchTag(name: string, attrs: Attrs, { dark, inDefs, selfClosed }: Tag
   // going around again. Seeding by position keeps the output reproducible.
   const single = attrs.has('stroke-dasharray') || attrs.has('marker-end') || attrs.has('marker-start') || !isClosed(outline);
   const random = seeded(`${name}${[...attrs].join()}`);
-  const d = wobble(outline, random, single) + (single ? '' : wobble(outline, random, false));
+  // Small shapes (chart points, state dots) get a steadier hand.
+  const slip = Math.min(2, sizeOf(outline) * 0.045);
+  const d = single ? wobble(outline, random, 0) : wobble(outline, random, slip, true) + wobble(outline, random, slip, true);
 
   const pen: Attrs = new Map([['d', d], ['fill', 'none'], ['stroke-linecap', 'round'], ['stroke-linejoin', 'round']]);
   for (const [key, value] of attrs) if (/^(stroke|marker|opacity|transform)/.test(key)) pen.set(key, value);
@@ -192,21 +198,33 @@ function seeded(text: string): () => number {
   };
 }
 
-/** `anchored` keeps the points in place, so arrows still touch their node. */
-function wobble(strokes: Stroke[], random: () => number, anchored: boolean): string {
+/** The longer side of the box around the end points of all segments. */
+function sizeOf(strokes: Stroke[]): number {
+  const points = strokes.flatMap((s) => [s.start, ...s.segments.map((g) => g.to)]);
+  const extent = (v: number[]) => Math.max(...v) - Math.min(...v);
+  return Math.max(extent(points.map((p) => p.x)), extent(points.map((p) => p.y)));
+}
+
+/** Redraw by hand. `slip` is how far points may miss their place; 0 keeps
+ *  them there, so arrows still touch their node. With `lift`, the pen leaves
+ *  the paper at sharp corners and runs a little past them. */
+function wobble(strokes: Stroke[], random: () => number, slip: number, lift = false): string {
   const n = (v: number) => Math.round(v * 10) / 10;
   const off = (p: Pt, by: number) => `${n(p.x + (random() * 2 - 1) * by)} ${n(p.y + (random() * 2 - 1) * by)}`;
   let d = '';
   for (const { start, segments } of strokes) {
-    const slip = anchored ? 0 : 1.3;
     d += `M ${off(start, slip)}`;
     let from = start;
-    for (const s of segments) {
+    segments.forEach((s, i) => {
       const length = Math.hypot(s.to.x - from.x, s.to.y - from.y);
-      const bend = Math.min(s.straight ? 3 : 2, length * 0.035);
-      d += ` C ${off(s.c1, bend)}, ${off(s.c2, bend)}, ${off(s.to, slip)}`;
+      const bend = Math.min(s.straight ? 4.5 : 3, length * 0.045);
+      const corner = lift && s.straight && length > 0 && (segments[i + 1] ?? segments[0]).straight;
+      const past = corner ? (random() * slip * 1.5) / length : 0;
+      const to = { x: s.to.x + (s.to.x - from.x) * past, y: s.to.y + (s.to.y - from.y) * past };
+      d += ` C ${off(s.c1, bend)}, ${off(s.c2, bend)}, ${off(to, slip)}`;
+      if (corner && i < segments.length - 1) d += ` M ${off(s.to, slip)}`;
       from = s.to;
-    }
+    });
     d += ' ';
   }
   return d;
