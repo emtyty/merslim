@@ -1,0 +1,14 @@
+---
+config:
+  highlight:
+    - Order --> Pay --> Ship
+    - Order --> Reserve stock --> Ship
+---
+flowchart LR
+  order([Order]) --> pay[Pay]
+  order --> reserve[Reserve stock]
+  pay --> ship[Ship]
+  reserve --> ship
+  pay --> refund[Refund]
+  reserve --> backorder[Back-order]
+  backorder --> refund
