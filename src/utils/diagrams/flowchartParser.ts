@@ -503,6 +503,7 @@ export function parseFlowchart(source: string, warn: Warn = noWarn): FlowchartIR
   const classesOf = new Map<string, string[]>();
   const styleOf = new Map<string, StyleIR>();
   const edgeIds = new Set<string>();
+  const declaredAt = new Map<SubgraphIR, number>();
 
   const addClasses = (id: string, names: string[]) => {
     if (names.length) classesOf.set(id, [...(classesOf.get(id) ?? []), ...names]);
@@ -557,6 +558,7 @@ export function parseFlowchart(source: string, warn: Warn = noWarn): FlowchartIR
       let id = baseId || 'subgraph';
       for (let n = 2; subgraphById.has(id); n++) id = `${baseId || 'subgraph'}#${n}`;
       const sg: SubgraphIR = { id, label };
+      declaredAt.set(sg, line);
       subgraphById.set(id, sg);
       const parent = subgraphStack[subgraphStack.length - 1]?.sg;
       if (parent) (parent.subgraphs ??= []).push(sg);
@@ -660,6 +662,13 @@ export function parseFlowchart(source: string, warn: Warn = noWarn): FlowchartIR
   }
 
   for (const { sg, line } of subgraphStack) warn(line, `Subgraph ${quoteSource(sg.label)} is never closed with "end"`);
+
+  // Nested subgraphs come after their parent, so walk backwards.
+  const filled = new Set([...nodes.values()].filter((n) => !subgraphById.has(n.id) || labelled.has(n.id)).map((n) => n.subgraph));
+  for (const sg of [...subgraphById.values()].reverse()) {
+    if (sg.subgraphs?.some((child) => filled.has(child.id))) filled.add(sg.id);
+    if (!filled.has(sg.id)) warn(declaredAt.get(sg)!, `Subgraph ${quoteSource(sg.label)} is empty and is not drawn, nor are edges to it`);
+  }
 
   // Styles: classDef default, then classes in order, then `style`.
   const applyStyle = (target: { id: string; style?: StyleIR }, isNode: boolean) => {

@@ -45,6 +45,10 @@ const BESIDE_LINE = 2;
 
 /** Search steps per drawing before routes may be a little less tidy. */
 const CAREFUL_STEPS = 400_000;
+/** Limits on time and memory. Past them, edges take a plain path with at most
+ *  a few bends, which may cross other lines and pass behind boxes. */
+const MAX_STEPS = 2_000_000;
+const MAX_CELLS = 1_000_000;
 
 interface Port {
   cell: number;
@@ -76,11 +80,13 @@ interface Route {
   cells: number[];
 }
 
-/** Draw all edges of a diagram. `boxes` must already be on the canvas. */
-export function routeEdges(canvas: AsciiCanvas, boxes: BoxRect[], edges: EdgeRequest[], direction: FlowDirection): void {
+/** Draw all edges of a diagram. `boxes` and `frames` must already be on the
+ *  canvas. Edges go around boxes, but may cross the border of a frame. */
+export function routeEdges(canvas: AsciiCanvas, boxes: BoxRect[], edges: EdgeRequest[], direction: FlowDirection, frames: BoxRect[] = []): void {
+  if (edges.length === 0) return;
   // Free columns and rows at the far side for edges that go around.
   const spare = 3 + Math.min(edges.length, 20) * 2;
-  const grid = new Grid(canvas, spare, boxes);
+  const grid = new Grid(canvas, spare, boxes, frames);
   const flow = FLOW[direction];
   const length = ({ from, to }: EdgeRequest) => Math.abs(from.col - to.col) + Math.abs(from.row - to.row);
 
@@ -126,17 +132,40 @@ class Grid {
   private search = 0;
   private steps = 0;
 
-  constructor(private readonly canvas: AsciiCanvas, spare: number, boxes: BoxRect[]) {
+  constructor(private readonly canvas: AsciiCanvas, spare: number, boxes: BoxRect[], frames: BoxRect[]) {
     const width = (this.width = canvas.width + spare);
     const height = (this.height = canvas.height + spare);
     const size = width * height;
     this.blocked = new Uint8Array(size);
-    this.best = new Int32Array(size * 4);
-    this.from = new Int32Array(size * 4);
-    this.seen = new Int32Array(size * 4);
+    const states = size > MAX_CELLS ? 0 : size * 4;
+    if (!states) this.steps = Infinity;
+    this.best = new Int32Array(states);
+    this.from = new Int32Array(states);
+    this.seen = new Int32Array(states);
     for (const b of boxes) {
       for (let r = b.row; r < b.row + b.height; r++) this.blocked.fill(1, r * width + b.col, r * width + b.col + b.width);
     }
+    for (const frame of frames) this.addFrame(frame);
+  }
+
+  /** A border counts as a line that no edge may run along. */
+  private addFrame({ col, row, width, height }: BoxRect): void {
+    const net: Net = { source: null, target: null, dashed: false };
+    const [right, bottom] = [col + width - 1, row + height - 1];
+    const add = (c: number, r: number, mask: number) => {
+      const cell = r * this.width + c;
+      const glyph = this.canvas.at(c, r);
+      if (glyph !== '─' && glyph !== '│' && !'┌┐└┘┼├┤┬┴'.includes(glyph || ' ')) this.blocked[cell] = 1; // the title
+      const track = this.tracks.get(cell);
+      if (track) track.mask |= mask;
+      else this.tracks.set(cell, { mask, net, owner: null, dashed: false });
+    };
+    for (let c = col + 1; c < right; c++) for (const r of [row, bottom]) add(c, r, LEFT | RIGHT);
+    for (let r = row + 1; r < bottom; r++) for (const c of [col, right]) add(c, r, UP | DOWN);
+    add(col, row, RIGHT | DOWN);
+    add(right, row, LEFT | DOWN);
+    add(col, bottom, RIGHT | UP);
+    add(right, bottom, LEFT | UP);
   }
 
   directionOf(a: number, b: number): number {
@@ -152,6 +181,11 @@ class Grid {
     // Edges that go back leave and enter at the side, away from the flow.
     const exits = this.ports(from, (d) => (loop ? (d === 0 ? 0 : -1) : ahead ? (d === flow ? 0 : d === (flow ^ 1) ? 30 : 14) : d === sideways ? 0 : 6));
     const entries = this.ports(to, (d) => (loop ? (d === 2 ? 0 : -1) : ahead ? (d === (flow ^ 1) ? 0 : d === flow ? 30 : 14) : d === sideways ? 0 : 6));
+    if (this.steps > MAX_STEPS) {
+      const cells = this.plainPath(exits, entries);
+      this.occupy(edge, cells, 'source');
+      return cells;
+    }
     const fork = this.find(edge, exits, entries, 'source');
     // Without a line to join, the second search would find the same path.
     const canJoin = [...this.tracks.values()].some((t) => t.net.target === to);
@@ -164,6 +198,7 @@ class Grid {
   /** Border cells of a box, without corners. A negative cost closes a side. */
   private ports(box: BoxRect, sideCost: (out: number) => number): Port[] {
     const ports: Port[] = [];
+    const awkward: Port[] = [];
     for (let out = 0; out < 4; out++) {
       const cost = sideCost(out);
       if (cost < 0) continue;
@@ -175,11 +210,12 @@ class Grid {
         const row = vertical ? (out === 2 ? box.row + box.height - 1 : box.row) : box.row + i;
         const [c, r] = [col + STEP_COL[out], row + STEP_ROW[out]];
         if (c < 0 || r < 0 || c >= this.width || r >= this.height) continue;
-        if (this.canvas.at(col, row) === '├' || this.canvas.at(col, row) === '┤') continue;
-        ports.push({ cell: row * this.width + col, out, cost: cost + Math.abs(i - middle) * 2 });
+        // Not on a divider or a title, if there is another way.
+        const plain = this.canvas.at(col, row) === (vertical ? '─' : '│');
+        (plain ? ports : awkward).push({ cell: row * this.width + col, out, cost: cost + Math.abs(i - middle) * 2 });
       }
     }
-    return ports;
+    return ports.length ? ports : awkward;
   }
 
   private canShare({ net }: Track, edge: EdgeRequest, shared: Shared): boolean {
@@ -211,6 +247,19 @@ class Grid {
     if (next === d) return 0;
     const track = this.tracks.get(cell);
     return track && !this.canShare(track, edge, shared) ? TURN + OVERLAP : TURN;
+  }
+
+  /** Out of the best exit, along the row, then along the column. */
+  private plainPath(exits: Port[], entries: Port[]): number[] {
+    const { width } = this;
+    const [exit, entry] = [exits, entries].map((ports) => ports.reduce((a, b) => (b.cost < a.cost ? b : a)));
+    const beside = (p: Port) => p.cell + STEP_COL[p.out] + STEP_ROW[p.out] * width;
+    let cell = beside(exit);
+    const goal = beside(entry);
+    const cells = [exit.cell, cell];
+    while (cell % width !== goal % width) cells.push((cell += cell % width < goal % width ? 1 : -1));
+    while (cell !== goal) cells.push((cell += cell < goal ? width : -width));
+    return [...cells, entry.cell];
   }
 
   private find(edge: EdgeRequest, exits: Port[], entries: Port[], shared: Shared): { cells: number[]; cost: number } {

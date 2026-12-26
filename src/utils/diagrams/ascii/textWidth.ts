@@ -35,6 +35,9 @@ export function truncate(text: string, max: number): string {
   return `${out}…`;
 }
 
+/** Widest text put on one line inside a box. */
+export const MAX_TEXT_WIDTH = 200;
+
 export function padRight(text: string, width: number): string {
   return text + ' '.repeat(Math.max(0, width - displayWidth(text)));
 }

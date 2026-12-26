@@ -120,14 +120,18 @@ function blankPreamble(source: string, warn: Warn = noWarn): { text: string; tit
       text = lines.join('\n');
     }
   }
-  if (text.includes('%%{')) {
-    text = text.replace(/%%\{[^]*?\}%%/g, (part, offset: number, whole: string) => {
-      const line = whole.slice(0, offset).split('\n').length - 1;
+  // Past the last `}%%` nothing can match, but the search would try anyway.
+  const end = text.lastIndexOf('}%%') + 3;
+  if (end > 2 && text.includes('%%{')) {
+    let line = 0;
+    let counted = 0;
+    text = text.slice(0, end).replace(/%%\{[^]*?\}%%/g, (part, offset: number, whole: string) => {
+      for (; counted < offset; counted++) if (whole[counted] === '\n') line++;
       warnDirective(part, line, warn);
       const l = part.match(/["']?\blook["']?\s*:\s*["'](\w+)/);
       if (l) readLook(l[1], line);
       return blank(part);
-    });
+    }) + text.slice(end);
   }
   // The line patterns below backtrack over whitespace, so cap it. Indentation
   // is kept: it carries the levels of a mindmap.

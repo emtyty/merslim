@@ -11,7 +11,8 @@
 import { AsciiCanvas } from './ascii/canvas';
 import { routeEdges, type BoxRect, type EdgeRequest } from './ascii/router';
 import { boxSizeForLabel, layoutFlowchartAscii } from './ascii/gridLayout';
-import { displayWidth, padRight, truncate } from './ascii/textWidth';
+import { MAX_TEXT_WIDTH, displayWidth, padRight, truncate } from './ascii/textWidth';
+import { flattenSubgraphs } from './layout/flowchartGeometry';
 import type {
   ArchitectureIR,
   ArchitectureNode,
@@ -52,9 +53,15 @@ export function buildFlowchartAscii(ir: FlowchartIR): string {
   for (const node of ir.nodes) {
     sizes.set(node.id, boxSizeForLabel(oneLine(node.label || node.id)));
   }
-  const { positions } = layoutFlowchartAscii(ir, sizes);
+  const { positions, frames } = layoutFlowchartAscii(ir, sizes);
 
   const canvas = new AsciiCanvas();
+  for (const { id, label } of flattenSubgraphs(ir.subgraphs)) {
+    const frame = frames.get(id);
+    if (!frame) continue;
+    canvas.drawBox(frame.col, frame.row, frame.width, frame.height);
+    canvas.drawText(frame.col + 2, frame.row, ` ${truncate(oneLine(label), MAX_TEXT_WIDTH)} `);
+  }
   for (const node of ir.nodes) {
     const pos = positions.get(node.id);
     if (!pos) continue;
@@ -65,7 +72,7 @@ export function buildFlowchartAscii(ir: FlowchartIR): string {
     label: edge.label && oneLine(edge.label),
     dashed: edge.kind === 'dashed' || edge.kind === 'dotted',
     noArrow: edge.arrow?.target === 'none',
-  }));
+  }), frames);
   return canvas.toString();
 }
 
@@ -250,7 +257,7 @@ export function buildClassAscii(ir: ClassDiagramIR): string {
     const cls = ir.classes[clsIdx];
     let w = displayWidth(classHeader(cls)) + 4;
     for (const m of cls.members) w = Math.max(w, displayWidth(formatMember(m)) + 4);
-    return Math.max(14, w);
+    return Math.min(Math.max(14, w), MAX_TEXT_WIDTH + 4);
   };
   const heightFor = (clsIdx: number) => {
     const cls = ir.classes[clsIdx];
@@ -281,7 +288,7 @@ export function buildClassAscii(ir: ClassDiagramIR): string {
     // Outline + header
     canvas.drawBox(pos.col, pos.row, pos.width, pos.height);
     // Header: stereotype on line 1 if present, else class name centered
-    const header = classHeader(cls);
+    const header = truncate(classHeader(cls), pos.width - 2);
     canvas.drawText(pos.col + Math.max(1, Math.floor((pos.width - displayWidth(header)) / 2)), pos.row + 1, header);
     // Separator below header
     canvas.drawBoxSeparator(pos.col, pos.row + 2, pos.width);
@@ -322,7 +329,7 @@ export function buildErAscii(ir: ERDiagramIR): string {
     const t = tables[tableIdx];
     let w = displayWidth(t.name) + 4;
     for (const c of t.columns) w = Math.max(w, displayWidth(formatErColumn(c)) + 4);
-    return Math.max(16, w);
+    return Math.min(Math.max(16, w), MAX_TEXT_WIDTH + 4);
   };
   const heightFor = (tableIdx: number) => 4 + Math.max(1, tables[tableIdx].columns.length);
 
@@ -341,8 +348,9 @@ export function buildErAscii(ir: ERDiagramIR): string {
   for (const t of tables) {
     const pos = positions.get(t.name);
     if (!pos) continue;
+    const name = truncate(t.name, pos.width - 2);
     canvas.drawBox(pos.col, pos.row, pos.width, pos.height);
-    canvas.drawText(pos.col + Math.max(1, Math.floor((pos.width - displayWidth(t.name)) / 2)), pos.row + 1, t.name);
+    canvas.drawText(pos.col + Math.max(1, Math.floor((pos.width - displayWidth(name)) / 2)), pos.row + 1, name);
     canvas.drawBoxSeparator(pos.col, pos.row + 2, pos.width);
     t.columns.forEach((c, i) => {
       canvas.drawText(pos.col + 1, pos.row + 3 + i, truncate(formatErColumn(c), pos.width - 2));
@@ -784,7 +792,7 @@ export function buildC4Ascii(ir: C4IR): string {
   const sizes = new Map<string, { width: number; height: number }>();
   for (const el of ir.elements) {
     const lines = c4ElementLines(el);
-    const width = Math.max(...lines.map(displayWidth), 12) + 4;
+    const width = Math.min(Math.max(...lines.map(displayWidth), 12), MAX_TEXT_WIDTH) + 4;
     const height = lines.length + 2;
     sizes.set(el.id, { width, height });
   }
@@ -876,13 +884,14 @@ function drawEdges<E extends { source: string; target: string }>(
   edges: E[],
   direction: FlowDirection,
   describe: (edge: E) => Omit<EdgeRequest, 'from' | 'to'>,
+  frames: Map<string, BoxRect> = new Map(),
 ): void {
   const requests = edges.flatMap((edge) => {
-    const from = positions.get(edge.source);
-    const to = positions.get(edge.target);
+    const from = positions.get(edge.source) ?? frames.get(edge.source);
+    const to = positions.get(edge.target) ?? frames.get(edge.target);
     return from && to ? [{ from, to, ...describe(edge) }] : [];
   });
-  routeEdges(canvas, [...positions.values()], requests, direction);
+  routeEdges(canvas, [...positions.values()], requests, direction, [...frames.values()]);
 }
 
 function drawLabeledBox(

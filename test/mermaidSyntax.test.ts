@@ -113,6 +113,13 @@ describe('preamble', () => {
     expect(await warningsOf('%%{wrap}%%\nsequenceDiagram\nA->>B: hi')).toEqual(['1: wrap']);
   });
 
+  it('reads many directives, closed or not, in reasonable time', async () => {
+    const start = performance.now();
+    await parseToIR(`${'%%{wrap}%%\n'.repeat(20_000)}flowchart LR\nA --> B`);
+    await parseToIR(`flowchart LR\nA --> B\n${'%%{'.repeat(50_000)}`);
+    expect(performance.now() - start).toBeLessThan(3000);
+  });
+
   it('reports a look that does not exist', async () => {
     expect(await warningsOf('---\nconfig:\n  look: neo\n---\nflowchart LR\nA --> B')).toEqual(['3: neo']);
   });
