@@ -28,6 +28,7 @@ export type { AsciiSource } from './components/diagrams/DiagramExportToolbar';
 // skip the source-string parsing step entirely. Static imports here mean
 // the consumer's bundler will tree-shake renderers they don't reference.
 export { default as FlowchartRenderer } from './components/diagrams/FlowchartRenderer';
+export { default as CycleRenderer } from './components/diagrams/CycleRenderer';
 export { default as ERRenderer } from './components/diagrams/ERRenderer';
 export { default as PieRenderer } from './components/diagrams/PieRenderer';
 export { default as QuadrantRenderer } from './components/diagrams/QuadrantRenderer';

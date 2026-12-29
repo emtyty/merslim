@@ -123,6 +123,33 @@ const DARK_KIND: Record<NodeKind, KindColors> = {
   plain:    { border: '#475569', headerBg: '#1e293b', accent: '#94a3b8', bodyBg: '#1e293b', text: '#e2e8f0' },
 };
 
+// The `modern` look: outline, pastel fill and text of one hue.
+const modernKinds = (dark: boolean): Record<NodeKind, KindColors> => {
+  const hue = (border: string, bodyBg: string, text: string): KindColors => ({ border, headerBg: bodyBg, accent: border, bodyBg, text });
+  const green = dark ? hue('#2fc79b', '#113d33', '#bcf5e0') : hue('#139c75', '#bcf5e0', '#075740');
+  const amber = dark ? hue('#e3ae45', '#453413', '#fff0bf') : hue('#d49923', '#fff0bf', '#6c4700');
+  const red = dark ? hue('#f07f8e', '#4b1f2d', '#ffdbdf') : hue('#de586a', '#ffdbdf', '#8c203b');
+  const cyan = dark ? hue('#43bdd4', '#123f4b', '#cdf3f9') : hue('#1c93ab', '#cdf3f9', '#0b4c5a');
+  const blue = dark ? hue('#8aa2fb', '#20295c', '#dfe7ff') : hue('#4a6ff3', '#dfe7ff', '#1c2f80');
+  const violet = dark ? hue('#b793ee', '#362558', '#ebdfff') : hue('#8a5bd0', '#ebdfff', '#4b2787');
+  const indigo = dark ? hue('#9893d6', '#282652', '#eceaff') : hue('#605b98', '#edebfc', '#393666');
+  return {
+    service: green,
+    database: amber,
+    queue: red,
+    storage: cyan,
+    user: blue,
+    client: violet,
+    external: indigo,
+    process: indigo,
+    decision: violet,
+    start: green,
+    end: red,
+    icon: indigo,
+    plain: indigo,
+  };
+};
+
 export interface PaletteCommon {
   canvasBg: string;
   edgeColor: string;
@@ -173,6 +200,7 @@ interface Palette {
 
 export function palette({ dark = false, look, accent }: Pick<BuildOptions, 'dark' | 'look' | 'accent'>): Palette {
   const common = dark ? DARK_COMMON : LIGHT_COMMON;
+  if (look === 'modern') return { common, byKind: modernKinds(dark) };
   if (look !== 'presentation') return { common, byKind: dark ? DARK_KIND : LIGHT_KIND };
   const brand = brandFor(accent, dark);
   const solid = ({ fill, text, detail }: Swatch): KindColors => ({ border: fill, headerBg: fill, accent: fill, bodyBg: fill, text, detail });
@@ -321,9 +349,9 @@ function buildSubgraphFrame(label: string, box: BBox, common: PaletteCommon, sty
 
 // ── Edges (shared by all graph diagrams) ─────────────────────────────────
 
-const EDGE_DASH: Partial<Record<NonNullable<EdgeIR['kind']>, string>> = { dashed: '6 4', dotted: '2 3' };
+export const EDGE_DASH: Partial<Record<NonNullable<EdgeIR['kind']>, string>> = { dashed: '6 4', dotted: '2 3' };
 
-const FLOW_MARKER: Record<EdgeArrow, string | undefined> = {
+export const FLOW_MARKER: Record<EdgeArrow, string | undefined> = {
   none: undefined,
   arrow: 'arr',
   biarrow: 'arr',
@@ -336,7 +364,7 @@ function marker(id: string, w: number, h: number, body: string): string {
   return `<marker id="${id}" viewBox="0 0 ${w} ${h}" refX="${w - 1}" refY="${h / 2}" markerUnits="userSpaceOnUse" markerWidth="${w}" markerHeight="${h}" orient="auto-start-reverse">${body}</marker>`;
 }
 
-function flowMarkers(common: PaletteCommon): string {
+export function flowMarkers(common: PaletteCommon): string {
   const line = `fill="none" stroke="${common.edgeColor}" stroke-width="1.5"`;
   return (
     arrowDef('arr', common.edgeColor) +
@@ -358,6 +386,8 @@ interface DrawnEdge {
   startText?: string;
   endText?: string;
   emphasis?: Emphasis;
+  /** Instead of the colors all edges share. The markers are up to the caller. */
+  color?: { line: string; text: string };
 }
 
 /** Text beside the line, just clear of the marker at that end. */
@@ -389,7 +419,7 @@ function roundCorners(points: Point[], radius: number): string | null {
 }
 
 /** All lines first, then all labels, so no line crosses out a label. */
-function drawEdges(edges: DrawnEdge[], common: PaletteCommon): string {
+export function drawEdges(edges: DrawnEdge[], common: PaletteCommon): string {
   const lines: string[] = [];
   const labels: string[] = [];
   // Faded ones first and paths last, so that nothing crosses over those.
@@ -397,13 +427,13 @@ function drawEdges(edges: DrawnEdge[], common: PaletteCommon): string {
   for (const e of [...edges].sort((a, b) => rank(a) - rank(b))) {
     if (!e.route) continue;
     const wrap = (markup: string) => emphasize(markup, e.emphasis);
-    const ink = e.emphasis && e.emphasis !== 'faded' ? common.text : common.edgeLabel;
+    const ink = e.emphasis && e.emphasis !== 'faded' ? common.text : (e.color?.text ?? common.edgeLabel);
     const { points, label: at } = e.route;
     const d = (common.edgeRadius && roundCorners(points, common.edgeRadius)) || e.route.d;
     const dash = e.dash ? ` stroke-dasharray="${e.dash}"` : '';
     const start = e.start ? ` marker-start="url(#${e.start})"` : '';
     const end = e.end ? ` marker-end="url(#${e.end})"` : '';
-    lines.push(wrap(`<path d="${d}" stroke="${common.edgeColor}" stroke-width="${(e.width ?? 1.5) * (common.edgeScale ?? 1)}" fill="none"${dash}${start}${end}/>`));
+    lines.push(wrap(`<path d="${d}" stroke="${e.color?.line ?? common.edgeColor}" stroke-width="${(e.width ?? 1.5) * (common.edgeScale ?? 1)}" fill="none"${dash}${start}${end}/>`));
     labels.push(wrap(endText(e.startText, points[0], points[1], common)));
     labels.push(wrap(endText(e.endText, points[points.length - 1], points[points.length - 2], common)));
     if (!e.label) continue;
@@ -419,7 +449,7 @@ function drawEdges(edges: DrawnEdge[], common: PaletteCommon): string {
 }
 
 /** Canvas around boxes, edges and edge labels. */
-function canvasBounds(
+export function canvasBounds(
   boxes: BBox[],
   routes: (EdgeRoute | undefined)[],
   edges: { label?: string }[],
@@ -444,7 +474,7 @@ function canvasBounds(
   return { minX, minY, width: Math.round(maxX + padding - minX), height: Math.round(maxY + padding - minY) };
 }
 
-function applyStyle(c: KindColors, style?: StyleIR): KindColors {
+export function applyStyle(c: KindColors, style?: StyleIR): KindColors {
   if (!style) return c;
   const text = style.color ?? (style.fill ? readableOn(style.fill) ?? c.text : c.text);
   // Solid shapes have no outline of their own, so it follows the new fill.
@@ -491,7 +521,7 @@ function shapePoints(shape: NodeIR['shape'], b: BBox): string | null {
   }
 }
 
-function buildFlowNode(node: NodeIR, box: BBox, c: KindColors, style?: StyleIR): string {
+export function buildFlowNode(node: NodeIR, box: BBox, c: KindColors, style?: StyleIR): string {
   // Explicit line styles replace the defaults on the outline.
   const outline = (width: number) =>
     `stroke-width="${escXml(style?.strokeWidth ?? String(width))}"` +
@@ -1375,6 +1405,11 @@ const PIE_PALETTE = [
   '#ec4899', '#84cc16', '#f97316', '#6366f1', '#14b8a6', '#d946ef',
 ];
 
+const MODERN_PIE = [
+  '#4a6ff3', '#1fa37c', '#e0a62f', '#de586a', '#8a5bd0', '#2a9fb8',
+  '#d1609b', '#7fa83a', '#d9793a', '#605b98', '#3aa79b', '#b45fc4',
+];
+
 export function buildPieSvg(ir: PieChartIR, options: BuildOptions = {}): string {
   const { common, brand } = palette(options);
   const padding = options.padding ?? 20;
@@ -1409,7 +1444,7 @@ export function buildPieSvg(ir: PieChartIR, options: BuildOptions = {}): string 
   const step = (slice: PieChartIR['slices'][number], first: number) => {
     if (!brand && !focus.keeps(slice)) parts.push(faded(parts.splice(first).join('')));
   };
-  const shades = brand ? sliceFills(ir.slices.map((s) => s.value), brand, options.dark ?? false, chosen) : technical ? TECHNICAL_SHADES : PIE_PALETTE;
+  const shades = brand ? sliceFills(ir.slices.map((s) => s.value), brand, options.dark ?? false, chosen) : technical ? TECHNICAL_SHADES : options.look === 'modern' ? MODERN_PIE : PIE_PALETTE;
   // A light gray slice would look faded itself.
   const fillOf = (i: number) => (technical && chosen?.includes(i) ? (options.dark ? '#e5e5e5' : '#404040') : shades[i % shades.length]);
   let startAngle = -Math.PI / 2;
@@ -1745,7 +1780,7 @@ interface C4Style {
   dashed?: boolean;
 }
 
-function c4StyleFor(kind: C4ElementKind, dark: boolean, brand?: Brand): C4Style {
+function c4StyleFor(kind: C4ElementKind, dark: boolean, brand?: Brand, look?: DiagramLook): C4Style {
   const isExternal = kind.endsWith('-external');
   // Color tiers — Person, System, Container, Component
   const base = kind.startsWith('person')
@@ -1769,6 +1804,13 @@ function c4StyleFor(kind: C4ElementKind, dark: boolean, brand?: Brand): C4Style 
     const tier = kind.startsWith('person') ? 0 : kind.startsWith('system') ? 1 : kind.startsWith('container') ? 2 : 3;
     const { fill, text, detail } = isExternal ? brand.neutral : brand.tints[tier];
     return { fill, text, border: shape === 'cylinder' ? detail : fill, badge: fill, badgeText: text, shape, dashed: shape === 'boundary' || shape === 'node' };
+  }
+
+  if (look === 'modern') {
+    const kinds = modernKinds(dark);
+    const c = kind.startsWith('person') ? kinds.user : kind.startsWith('system') ? kinds.client : kind.startsWith('container') ? kinds.storage : kinds.service;
+    const [border, fill, text] = !isExternal ? [c.border, c.bodyBg, c.text] : dark ? ['#8f8da6', '#2c2b3a', '#e4e3ee'] : ['#8f8da6', '#f1f0f6', '#3f3d55'];
+    return { fill, border, text, badge: fill, badgeText: text, shape, dashed: shape === 'boundary' || shape === 'node' };
   }
 
   return {
@@ -1868,7 +1910,7 @@ export function buildC4Svg(ir: C4IR, options: BuildOptions = {}): string {
   for (const el of nonBoundary) {
     const p = positions.get(el.id);
     if (!p) continue;
-    const element = buildC4Element(el, p, dark, brand);
+    const element = buildC4Element(el, p, dark, brand, options.look);
     parts.push(focus.show(brand ? withShadow(element, dark) : element, el.id));
   }
 
@@ -1876,8 +1918,8 @@ export function buildC4Svg(ir: C4IR, options: BuildOptions = {}): string {
   return applyLook(parts.join(''), options.look);
 }
 
-function buildC4Element(el: C4Element, p: { x: number; y: number; width: number; height: number }, dark: boolean, brand?: Brand): string {
-  const style = c4StyleFor(el.kind, dark, brand);
+function buildC4Element(el: C4Element, p: { x: number; y: number; width: number; height: number }, dark: boolean, brand?: Brand, look?: DiagramLook): string {
+  const style = c4StyleFor(el.kind, dark, brand, look);
   const cx = p.x + p.width / 2;
   const parts: string[] = [];
 
@@ -1887,7 +1929,10 @@ function buildC4Element(el: C4Element, p: { x: number; y: number; width: number;
     parts.push(
       `<rect x="${p.x}" y="${p.y + headR + 8}" width="${p.width}" height="${p.height - headR - 8}" rx="10" fill="${style.fill}" stroke="${style.border}" stroke-width="1.5"/>`
     );
-    parts.push(`<circle cx="${cx}" cy="${p.y + headR + 4}" r="${headR}" fill="${style.fill}" stroke="${style.border}" stroke-width="1.5"/>`);
+    const head = `<circle cx="${cx}" cy="${p.y + headR + 4}" r="${headR}" fill="${style.fill}" stroke="${style.border}" stroke-width="1.5"/>`;
+    // Strong outlines would run through the text, so there it goes behind.
+    if (look === 'modern') parts.unshift(head);
+    else parts.push(head);
   } else if (style.shape === 'cylinder') {
     const ry = 8;
     parts.push(

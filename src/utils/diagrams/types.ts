@@ -145,6 +145,20 @@ export interface FlowchartIR {
   subgraphs?: SubgraphIR[];
 }
 
+/** What a state means, when the diagram gives it a meaning. */
+export type CycleTone = 'good' | 'bad' | 'warn';
+
+export interface CycleNodeIR extends Omit<NodeIR, 'subgraph'> {
+  tone?: CycleTone;
+}
+
+/** States on a ring, clockwise from the top. */
+export interface CycleIR {
+  type: 'cycle';
+  nodes: CycleNodeIR[];
+  edges: (EdgeIR & { tone?: 'bad' })[];
+}
+
 /** ER diagrams reuse the existing ParsedSchema shape so DbSchemaFlow can
  *  consume the IR with zero conversion. */
 export interface ERDiagramIR {
@@ -541,6 +555,7 @@ export interface GitGraphIR {
 
 export type DiagramIR =
   | FlowchartIR
+  | CycleIR
   | ERDiagramIR
   | PieChartIR
   | QuadrantChartIR

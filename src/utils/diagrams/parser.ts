@@ -4,11 +4,13 @@
 // mermaid. Lines a parser cannot use are reported as warnings on the
 // ParseResult, so callers can tell a complete diagram from a partial one.
 //
-// Flowcharts live in ./flowchartParser.ts, XY charts in ./xyChartParser.ts.
+// Flowcharts live in ./flowchartParser.ts, XY charts in ./xyChartParser.ts and
+// cycles in ./cycle.ts.
 
 import { parseLook, type DiagramLook } from './look';
 import { parseAccent } from './presentation';
 import { parseFlowchart } from './flowchartParser';
+import { parseCycle } from './cycle';
 import { parseXYChart } from './xyChartParser';
 import { decodeEntities, noWarn, quoteSource, stripQuotes, own, warnUnknown, type Warn } from './parserShared';
 import type {
@@ -63,6 +65,7 @@ import type { DbCardinality, DbColumn, DbRelation, DbTable, ParsedSchema } from 
 
 const HEADER_KEYWORDS: { re: RegExp; type: RecognizedDiagramType }[] = [
   { re: /^(flowchart|graph)\b/i, type: 'flowchart' },
+  { re: /^(cycle|circuit-?breaker)\b/i, type: 'cycle' },
   { re: /^erdiagram\b/i, type: 'er' },
   { re: /^sequencediagram\b/i, type: 'sequence' },
   { re: /^classdiagram\b/i, type: 'class' },
@@ -239,6 +242,7 @@ function warnDirective(part: string, line: number, warn: Warn): void {
 
 const PARSERS: { [T in DiagramType]: (source: string, warn: Warn) => Extract<DiagramIR, { type: T }> } = {
   flowchart: parseFlowchart,
+  cycle: parseCycle,
   pie: parsePieChart,
   quadrant: parseQuadrantChart,
   xychart: parseXYChart,
@@ -258,6 +262,7 @@ const PARSERS: { [T in DiagramType]: (source: string, warn: Warn) => Extract<Dia
 function isEmptyIR(ir: DiagramIR): boolean {
   switch (ir.type) {
     case 'flowchart':
+    case 'cycle':
       return ir.nodes.length === 0;
     case 'pie':
       return ir.slices.length === 0;

@@ -1,0 +1,5 @@
+circuitBreaker
+  HalfOpen[Half-open] -->|Success| Closed
+  Closed -->|Too many failures| Open
+  Open -->|Timeout elapsed| HalfOpen
+  HalfOpen -.->|Failure| Open

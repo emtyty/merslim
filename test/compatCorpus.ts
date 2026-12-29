@@ -23,7 +23,7 @@ export interface CompatEntry {
   type:
     | 'flowchart' | 'sequence' | 'er' | 'class' | 'state'
     | 'gantt' | 'timeline' | 'pie' | 'quadrant' | 'journey'
-    | 'mindmap' | 'architecture' | 'c4' | 'gitgraph' | 'xychart';
+    | 'mindmap' | 'architecture' | 'c4' | 'gitgraph' | 'xychart' | 'cycle';
   source: string;
   expect: CompatExpectation;
   /** Free-text reason — shown in the test output for known-gap entries. */
@@ -31,6 +31,29 @@ export interface CompatEntry {
 }
 
 export const COMPAT_CORPUS: CompatEntry[] = [
+  // ── Cycle (merslim's own) ──────────────────────────────────────────────
+  {
+    name: 'cycle: circuit breaker',
+    type: 'cycle',
+    expect: 'parses',
+    source: `circuitBreaker
+      HalfOpen[Half-open] -->|Success| Closed
+      Closed -->|Too many failures| Open
+      Open -->|Timeout elapsed| HalfOpen
+      HalfOpen -.->|Failure| Open`,
+  },
+  {
+    name: 'cycle: shapes, styles, loops and lines across',
+    type: 'cycle',
+    expect: 'parses',
+    source: `cycle
+      A[Plan] --> B{Go?} --> C[(Store)] --> D((Done)) --> A
+      A -->|skip| C
+      C -->|back| A
+      B -->|retry| B
+      C -->|undo| B
+      style A fill:#fff,stroke:#334155`,
+  },
   // ── Flowchart ──────────────────────────────────────────────────────────
   {
     name: 'flowchart: all shape syntaxes',

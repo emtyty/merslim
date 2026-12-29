@@ -1,6 +1,6 @@
 # merslim
 
-A **slimmer mermaid** — SVG-first diagram renderer for mermaid-style syntax. 15 native diagram types, zero mermaid runtime dependency. Use it from React, Node, the [command line](#command-line) or [Claude Code](#use-it-from-claude-code).
+A **slimmer mermaid** — SVG-first diagram renderer for mermaid-style syntax. 16 native diagram types, zero mermaid runtime dependency. Use it from React, Node, the [command line](#command-line) or [Claude Code](#use-it-from-claude-code).
 
 ![merslim playground — live editing, the diagram types, dark mode, and one-click SVG / PNG / ASCII export](https://raw.githubusercontent.com/emtyty/merslim/main/docs/demo.gif)
 
@@ -23,13 +23,33 @@ Mermaid is great, but it's heavy, opaque, and not easy to extend. `merslim` re-i
 - A pluggable renderer registry. Diagrams are React components; lazy-loaded by type so you only pay for what you use.
 - A serializer that walks the live DOM, inlines `getComputedStyle()` values onto a clone, and emits a self-contained SVG that opens identically in browsers, Inkscape, and Office.
 - Warnings with line numbers for anything the parser skips, so generated diagrams can be checked and corrected automatically.
-- Four [looks](#looks) (default, hand-drawn sketch, technical, presentation) for every diagram type, with your own [brand color](#brand-color) for slides.
+- Five [looks](#looks) (default, modern, hand-drawn sketch, technical, presentation) for every diagram type, with your own [brand color](#brand-color) for slides.
 - [Highlighting](#highlight) of single items or whole paths, such as the critical ones in a flowchart, while the rest fades.
 - Builders that are plain functions returning SVG strings, easy to fork.
 
 ## Supported diagram types
 
-`flowchart` · `sequenceDiagram` · `erDiagram` · `classDiagram` · `stateDiagram-v2` · `gantt` · `timeline` · `pie` · `quadrantChart` · `xychart-beta` (bar and line) · `journey` · `mindmap` · `architecture-beta` · `C4Context` (Container / Component / Deployment) · `gitGraph`
+`flowchart` · `sequenceDiagram` · `erDiagram` · `classDiagram` · `stateDiagram-v2` · `gantt` · `timeline` · `pie` · `quadrantChart` · `xychart-beta` (bar and line) · `journey` · `mindmap` · `architecture-beta` · `C4Context` (Container / Component / Deployment) · `gitGraph` · `circuitBreaker` and `cycle` ([merslim's own](#circuit-breaker-and-cycle))
+
+### Circuit breaker and cycle
+
+Mermaid has no such diagrams. States sit on a ring, clockwise from the top, and
+the syntax is that of a flowchart:
+
+```
+circuitBreaker
+  HalfOpen[Half-open] -->|Success| Closed
+  Closed -->|Too many failures| Open
+  Open -->|Timeout elapsed| HalfOpen
+  HalfOpen -.->|Failure| Open
+```
+
+![A circuit breaker in the modern look: three states on a ring](https://raw.githubusercontent.com/emtyty/merslim/main/docs/looks/circuit-breaker.svg)
+
+`circuitBreaker` colors Closed, Open and Half-open by what they mean, and draws
+the diagram above when nothing follows it. `cycle` is the same without those
+colors, for any other loop. Shapes, `style`, `classDef` and highlighting work as
+in flowcharts; subgraphs are not drawn.
 
 ## Install
 
@@ -152,7 +172,7 @@ mkdir -p .claude/skills && cp -r node_modules/merslim/skills/merslim .claude/ski
 
 ## ASCII output
 
-Every one of the 15 diagram types also renders to plain text using Unicode
+Every one of the 16 diagram types also renders to plain text using Unicode
 box-drawing characters — useful for terminals, CI logs, code review
 comments, plain-text emails, and LLM tool outputs.
 
@@ -249,7 +269,7 @@ const svg = flowchartToSvg(ir, { dark: false });
 
 ## Selective renderer registration
 
-`bootstrapDiagramRenderers()` is a convenience that registers all 15 native
+`bootstrapDiagramRenderers()` is a convenience that registers all 16 native
 renderers (lazy-loaded, so unused ones stay out of your initial bundle).
 If you only need a subset and want to skip even the lazy chunks, call
 `register()` directly:
@@ -267,17 +287,21 @@ register({
 ```
 
 If you already have an IR and want to skip the source-string parser entirely,
-the 15 renderers are also exported directly and can be mounted as standalone
+the 16 renderers are also exported directly and can be mounted as standalone
 components — `<FlowchartRenderer ir={ir} dark={dark}/>`, `<PieRenderer/>`,
 `<SequenceRenderer/>`, etc.
 
 ## Looks
 
-Every diagram type can be drawn in four ways. All of them work with `dark`.
+Every diagram type can be drawn in five ways. All of them work with `dark`.
 
 **`default`**
 
 ![The same flowchart in the default look: soft colors and curved edges](https://raw.githubusercontent.com/emtyty/merslim/main/docs/looks/default.svg)
+
+**`modern`**
+
+![The same flowchart in the modern look: pastel fills and strong outlines](https://raw.githubusercontent.com/emtyty/merslim/main/docs/looks/modern.svg)
 
 **`sketch`**
 
@@ -294,6 +318,7 @@ Every diagram type can be drawn in four ways. All of them work with `dark`.
 | `look` | Style | Good for |
 |---|---|---|
 | `default` | Soft colors, rounded corners, curved edges | Docs, READMEs, slides |
+| `modern` | Pastel fills, strong outlines in the same hue, bold labels; inspired by [D2](https://d2lang.com/examples/overview/) | Blog posts, product docs |
 | `sketch` | Hand-drawn lines and lettering | Drafts, brainstorming |
 | `technical` | Grayscale, square corners, right-angled edges | Specs, papers, black-and-white print |
 | `presentation` | Solid shapes in tints of one brand color, one highlight color | Slides for sales, marketing, finance |
@@ -404,7 +429,7 @@ useEffect(() => watchDarkMode(setDark), []);
 |---|---|
 | `<DiagramRenderer source dark look accent highlight handleRef onError/>` | Parses a source string, dispatches to the matching renderer, exposes a `RendererHandle` ref. |
 | `<DiagramExportToolbar source asciiSource filenameBase pngScale .../>` | Copy/download toolbar — 4 buttons by default (SVG/PNG copy + download), plus 2 more (ASCII copy + `.txt` download) when `asciiSource` is supplied. |
-| `<FlowchartRenderer/>` `<SequenceRenderer/>` `<ERRenderer/>` `<ClassRenderer/>` `<StateRenderer/>` `<GanttRenderer/>` `<TimelineRenderer/>` `<PieRenderer/>` `<QuadrantRenderer/>` `<XYChartRenderer/>` `<JourneyRenderer/>` `<MindmapRenderer/>` `<ArchitectureRenderer/>` `<C4Renderer/>` `<GitGraphRenderer/>` | Direct-mount renderer per diagram type. Same `RendererProps<T>` signature: `{ ir, dark, look, accent, highlight, handleRef }`. Use these when you already have an IR. |
+| `<FlowchartRenderer/>` `<CycleRenderer/>` `<SequenceRenderer/>` `<ERRenderer/>` `<ClassRenderer/>` `<StateRenderer/>` `<GanttRenderer/>` `<TimelineRenderer/>` `<PieRenderer/>` `<QuadrantRenderer/>` `<XYChartRenderer/>` `<JourneyRenderer/>` `<MindmapRenderer/>` `<ArchitectureRenderer/>` `<C4Renderer/>` `<GitGraphRenderer/>` | Direct-mount renderer per diagram type. Same `RendererProps<T>` signature: `{ ir, dark, look, accent, highlight, handleRef }`. Use these when you already have an IR. |
 
 ### Parser / IR
 
@@ -423,6 +448,7 @@ useEffect(() => watchDarkMode(setDark), []);
 | `stateToSvg(ir, opts)` | `buildStateSvg(ir, { topLevel, children }, opts)` |
 | `mindmapToSvg(ir, opts)` | `buildMindmapSvg(ir, positions, opts)` |
 | `sequenceToSvg(ir, opts)` | — |
+| `cycleToSvg(ir, opts)` | — |
 
 For any type: `renderDiagram(source, opts)`, `sourceToSvg(source, opts)` and
 `svgFromIR(ir, opts)`. `highlightLabels(ir)` lists what `highlight` can name,
@@ -440,7 +466,7 @@ self-contained SVG string with `role="img"` and an `aria-label`.
 | Export | Type | Purpose |
 |---|---|---|
 | `sourceToAscii(source)` | `(string) => Promise<string \| null>` | One-call mermaid source → text. `null` only when parsing fails. |
-| `asciiFromIR(ir)` | `(DiagramIR) => string \| null` | Synchronous IR → text dispatch. Covers all 15 diagram types. |
+| `asciiFromIR(ir)` | `(DiagramIR) => string \| null` | Synchronous IR → text dispatch. Covers all 16 diagram types. |
 | `build{Type}Ascii(ir)` | `(IR) => string` | Per-type builder. One per diagram type — same naming as the SVG builders. |
 
 ### Export pipeline
@@ -464,7 +490,7 @@ self-contained SVG string with `role="img"` and an `aria-label`.
 ## Examples
 
 - [`examples/playground/`](./examples/playground/) — Vite + React playground
-  with all 15 diagram types, a live source editor, look, brand color and highlight
+  with all 16 diagram types, a live source editor, look, brand color and highlight
   pickers, dark-mode toggle, and the export toolbar (SVG + PNG + ASCII). `npm install && npm run dev` (or
   `npm run build` for a static `dist/` that opens directly from `file://`).
 - [`examples/headless/`](./examples/headless/) — Node script that emits one

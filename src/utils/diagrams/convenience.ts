@@ -4,6 +4,7 @@
 // (`buildFlowchartSvg`, `buildClassSvg`, ...) directly.
 
 import { asciiFromIR } from './asciiSource';
+import { cycleToSvg } from './cycle';
 import { layoutFlowchart } from './layout/dagreLayout';
 import { applyLook, isRightAngled, type DiagramLook } from './look';
 import { findLabel, highlightList, isNone, isPath, itemLabels, noPaths, notFound, resolveHighlight, type Highlight } from './highlight';
@@ -30,7 +31,7 @@ import {
 import { buildXYChartSvg, xyChartLabels } from './xyChart';
 import type { DiagramIR, DiagramType, FlowchartIR, ParseWarning } from './types';
 
-export { classToSvg, erToSvg, mindmapToSvg, sequenceToSvg, stateToSvg };
+export { classToSvg, cycleToSvg, erToSvg, mindmapToSvg, sequenceToSvg, stateToSvg };
 
 export interface SvgOptions {
   dark?: boolean;
@@ -57,6 +58,8 @@ export function svgFromIR(ir: DiagramIR, options: SvgOptions = {}): string {
   switch (ir.type) {
     case 'flowchart':
       return flowchartToSvg(ir, options);
+    case 'cycle':
+      return cycleToSvg(ir, options);
     case 'sequence':
       return sequenceToSvg(ir, options);
     case 'class':
