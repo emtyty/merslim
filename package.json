@@ -25,6 +25,11 @@
       "types": "./dist/headless.d.ts",
       "import": "./dist/headless.js",
       "require": "./dist/headless.cjs"
+    },
+    "./png": {
+      "types": "./dist/png.d.ts",
+      "import": "./dist/png.js",
+      "require": "./dist/png.cjs"
     }
   },
   "bin": {
@@ -89,5 +94,8 @@
     "tsup": "^8.3.0",
     "typescript": "~5.8.2",
     "vitest": "^4.1.6"
+  },
+  "optionalDependencies": {
+    "@resvg/resvg-js": "^2.6.2"
   }
 }

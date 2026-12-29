@@ -1,11 +1,11 @@
 ---
 name: merslim
-description: Draw a diagram as an SVG file or as plain text from mermaid syntax, without a browser. Use when asked to draw, visualize or update a flowchart, architecture, sequence, class, ER, state, C4, gantt, timeline, mindmap, pie, quadrant, journey or git graph diagram, or a bar or line chart, or to render or check a .mmd file.
+description: Draw a diagram as an SVG or PNG file or as plain text from mermaid syntax, without a browser. Use when asked to draw, visualize or update a flowchart, architecture, sequence, class, ER, state, C4, gantt, timeline, mindmap, pie, quadrant, journey or git graph diagram, or a bar or line chart, or to render or check a .mmd file.
 ---
 
 # Drawing diagrams with merslim
 
-merslim turns mermaid source into a standalone SVG or into text. It tells you
+merslim turns mermaid source into a standalone SVG, a PNG or text. It tells you
 which lines it could not read, so you can fix them before anyone sees the result.
 
 ## Workflow
@@ -17,20 +17,25 @@ which lines it could not read, so you can fix them before anyone sees the result
    npx merslim render diagram.mmd -o diagram.svg
    ```
 
+   For a chat message, a slide or anywhere else that needs an image, use `-o diagram.png`.
+
 3. Read stderr. `diagram.mmd:7: warning: ...` means line 7 was skipped or only partly drawn. Fix that line and render again until there are no warnings.
-4. Check the result. Look at the SVG if you can view images. Otherwise preview the structure as text:
+4. Check the result. If you can view images, render a PNG and look at it. Otherwise preview the structure as text:
 
    ```bash
    npx merslim render diagram.mmd -f ascii
    ```
 
-5. Tell the user where the SVG is, and mention any warning you could not fix.
+5. Tell the user where the file is, and mention any warning you could not fix.
 
 | Command | Does |
 |---|---|
 | `merslim check file.mmd` | Reports problems, draws nothing |
 | `merslim render file.mmd -o out.svg` | Draws; warnings go to stderr |
 | `merslim render file.mmd -o out.txt` | Draws as text |
+| `merslim render file.mmd -o out.png` | Draws as an image |
+| `--scale 3` | Resolution of a PNG, default 2 |
+| `--font path/to/font.ttf` | Font for a PNG, if it fails with "No fonts found" |
 | `--dark` | Dark colors |
 | `--look sketch` | Hand-drawn, see below |
 | `--look technical` | Grayscale with right-angled lines, see below |
@@ -81,7 +86,7 @@ config:
 
 Highlight only what the user wants to stress; if most of it is, nothing is.
 
-Looks change SVG only, not text output.
+Looks change SVG and PNG only, not text output.
 
 ## Making it readable
 

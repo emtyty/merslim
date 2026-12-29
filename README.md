@@ -9,10 +9,10 @@ A **slimmer mermaid** — SVG-first diagram renderer for mermaid-style syntax. 1
 | | |
 |---|---|
 | Bundle | ~195 KB minified ESM, without `dagre` (vs. mermaid's ~3 MB lazy-loaded / ~7 MB full) |
-| Runtime deps | `dagre` only |
+| Runtime deps | `dagre`; optionally `@resvg/resvg-js`, for PNG in Node (never in your browser bundle) |
 | Peer deps | `react ^18 \|\| ^19`, `react-dom ^18 \|\| ^19` (optional; not needed for `merslim/headless` or the command line) |
 | Mermaid | **none** — parsers and renderers are native |
-| Outputs | Standalone SVG, PNG (via canvas), and plain-text ASCII (Unicode box-drawing) |
+| Outputs | Standalone SVG, PNG (in the browser and in Node), and plain-text ASCII (Unicode box-drawing) |
 | License | MIT |
 
 ## Why
@@ -107,10 +107,28 @@ or `null` if parsing fails, and `svgFromIR(ir)` starts from an IR.
 > See [`examples/headless/generate.ts`](./examples/headless/generate.ts) for
 > the full pattern.
 
+### PNG in Node
+
+`merslim/png` turns the SVG into PNG bytes, without a browser:
+
+```ts
+import { writeFileSync } from 'node:fs';
+import { sourceToSvg } from 'merslim/headless';
+import { svgToPng } from 'merslim/png';
+
+const svg = await sourceToSvg('flowchart LR\nA --> B'); // null if it cannot be parsed
+if (svg) writeFileSync('diagram.png', await svgToPng(svg, { scale: 2 }));
+```
+
+It uses `@resvg/resvg-js`, an optional dependency that npm installs by default,
+and the fonts of the system. Slim containers often have none; then it throws
+rather than draw a diagram without text. Install a font there
+(`apt-get install fonts-dejavu-core`) or pass `fonts: ['path/to/font.ttf']`.
+
 ## Command line
 
 ```bash
-npx merslim render diagram.mmd -o diagram.svg   # or -o diagram.txt for text
+npx merslim render diagram.mmd -o diagram.svg   # or .png, or .txt for text
 npx merslim check diagram.mmd                   # report problems, draw nothing
 cat diagram.mmd | npx merslim render - --dark > diagram.svg
 
