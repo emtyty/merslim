@@ -37,6 +37,8 @@ function itemsOf(ir: Exclude<DiagramIR, XYChartIR>): Item[] {
         (list ?? []).flatMap((g) => [{ key: g.id, names: [g.label, g.id], parent }, ...groups(g.subgraphs, g.id)]);
       return [...ir.nodes.map((n) => ({ key: n.id, names: [n.label, n.id], parent: n.subgraph })), ...groups(ir.subgraphs)];
     }
+    case 'cycle':
+      return ir.nodes.map((n) => ({ key: n.id, names: [n.label, n.id] }));
     case 'state':
       return ir.states.map((s) => ({ key: s.id, names: s.kind === 'state' || s.kind === 'composite' ? [s.label || s.id, s.id] : [], parent: s.parent }));
     case 'architecture':
@@ -98,6 +100,7 @@ type Link = { source: string; target: string } | undefined;
 function linksOf(ir: DiagramIR): Link[] | undefined {
   switch (ir.type) {
     case 'flowchart':
+    case 'cycle':
       return ir.edges.map((e) => (e.kind === 'invisible' ? undefined : e));
     case 'state':
       return ir.transitions;

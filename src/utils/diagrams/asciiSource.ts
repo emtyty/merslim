@@ -48,6 +48,8 @@ export function asciiFromIR(ir: DiagramIR): string | null {
   switch (ir.type) {
     case 'flowchart':
       return buildFlowchartAscii(ir as FlowchartIR);
+    case 'cycle':
+      return buildFlowchartAscii({ ...ir, type: 'flowchart', direction: 'LR' });
     case 'state':
       return buildStateAscii(ir as StateDiagramIR);
     case 'sequence':

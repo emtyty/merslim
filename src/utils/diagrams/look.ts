@@ -6,13 +6,14 @@ import type { Emphasis } from './highlight';
 
 /**
  * - `default`: soft colors, rounded corners, curved edges.
+ * - `modern`: pastel fills, strong outlines and bold labels, after D2.
  * - `sketch`: hand-drawn lines and lettering, for drafts.
  * - `technical`: grayscale, square corners, right-angled edges, for print.
  * - `presentation`: solid shapes in one brand color, for slides.
  */
-export type DiagramLook = 'default' | 'sketch' | 'technical' | 'presentation';
+export type DiagramLook = 'default' | 'modern' | 'sketch' | 'technical' | 'presentation';
 
-export const DIAGRAM_LOOKS: readonly DiagramLook[] = ['default', 'sketch', 'technical', 'presentation'];
+export const DIAGRAM_LOOKS: readonly DiagramLook[] = ['default', 'modern', 'sketch', 'technical', 'presentation'];
 
 /** Whether edges run horizontally and vertically instead of in curves. */
 export const isRightAngled = (look?: DiagramLook) => look === 'technical' || look === 'presentation';
@@ -29,7 +30,7 @@ export function applyLook(svg: string, look: DiagramLook = 'default'): string {
   if (look === 'default' && !/<g class="(?:faded|strong|onpath)">/.test(svg)) return svg;
   const canvas = parseColor(svg.match(/<rect\b[^>]*\bfill="([^"]*)"/)?.[1] ?? '');
   const dark = canvas !== null && luminance(canvas) < 0.5;
-  const restyle = { default: () => null, sketch: sketchTag, technical: technicalTag, presentation: presentationTag }[look];
+  const restyle = { default: () => null, modern: modernTag, sketch: sketchTag, technical: technicalTag, presentation: presentationTag }[look];
   let inDefs = false;
   // The emphasis in force in each open group.
   const groups: (Emphasis | undefined)[] = [];
@@ -198,6 +199,52 @@ function emphasis(look: DiagramLook, canvas: Rgba, dark: boolean) {
     return attrs;
   };
   return { line, tag };
+}
+
+// ── Modern ───────────────────────────────────────────────────────────────
+
+const MODERN_FONT = '"Source Sans 3", "Source Sans Pro", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
+
+/** Slate, which the builders use for all that has no color of its own, as
+ *  indigo. Colored nodes come from the palette. */
+const INDIGO_LIGHT: Record<string, string | undefined> = {
+  '#f8fafc': '#f7f7fe', '#f1f5f9': '#efeefb', '#e2e8f0': '#dfddf4', '#cbd5e1': '#9f9bcb', '#94a3b8': '#605b98',
+  '#64748b': '#5d588f', '#475569': '#393666', '#334155': '#393666', '#1e293b': '#25224a', '#0f172a': '#25224a',
+};
+const INDIGO_DARK: Record<string, string | undefined> = {
+  '#1e293b': '#282652', '#334155': '#3a3770', '#475569': '#7a75bd', '#64748b': '#9893d6', '#94a3b8': '#b4b0e8',
+  '#cbd5e1': '#d6d3f7', '#e2e8f0': '#eceaff',
+};
+
+function modernTag(name: string, attrs: Attrs, { dark, inDefs, selfClosed }: TagContext): string {
+  const indigo = dark ? INDIGO_DARK : INDIGO_LIGHT;
+  if (name === 'svg') attrs.set('font-family', MODERN_FONT);
+  const [fill, stroke] = [attrs.get('fill')?.toLowerCase(), attrs.get('stroke')?.toLowerCase()];
+  if (name === 'text') {
+    if (Number(attrs.get('font-weight')) >= 600 || Number(attrs.get('font-size')) >= 13) attrs.set('font-weight', '700');
+  } else if (!inDefs && fill && stroke && stroke !== 'none' && fill !== 'none') {
+    // A shape: tinted if it was white, with a firm outline.
+    if (!dark && fill === '#ffffff' && (stroke === '#cbd5e1' || stroke === '#64748b')) {
+      attrs.set('fill', '#edebfc');
+      attrs.set('stroke', '#605b98');
+    }
+    const r = Number(attrs.get('rx') ?? 0);
+    if (name === 'rect' && r >= 6 && r < 16) attrs.set('rx', String(Math.min(16, Number(attrs.get('height')) / 2)));
+  }
+  // The gray of borders is also that of grid lines, which should stay light.
+  const border = dark ? '#475569' : '#cbd5e1';
+  if (!inDefs && stroke === border) {
+    const dashed = attrs.has('stroke-dasharray');
+    attrs.set('stroke', name !== 'line' ? (dark ? '#9893d6' : '#605b98') : dashed ? (dark ? '#7a75bd' : '#9f9bcb') : dark ? '#3a3770' : '#d3d0ec');
+  }
+  for (const key of ['fill', 'stroke']) {
+    const color = attrs.get(key)?.toLowerCase() ?? '';
+    const mapped = Object.hasOwn(indigo, color) ? indigo[color] : undefined;
+    if (mapped) attrs.set(key, mapped);
+  }
+  const width = Number(attrs.get('stroke-width'));
+  if (!inDefs && name !== 'line' && width >= 1 && width < 2) attrs.set('stroke-width', '2');
+  return writeTag(name, attrs, selfClosed);
 }
 
 // ── Presentation ─────────────────────────────────────────────────────────

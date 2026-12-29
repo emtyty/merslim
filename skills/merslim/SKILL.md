@@ -1,6 +1,6 @@
 ---
 name: merslim
-description: Draw a diagram as an SVG or PNG file or as plain text from mermaid syntax, without a browser. Use when asked to draw, visualize or update a flowchart, architecture, sequence, class, ER, state, C4, gantt, timeline, mindmap, pie, quadrant, journey or git graph diagram, or a bar or line chart, or to render or check a .mmd file.
+description: Draw a diagram as an SVG or PNG file or as plain text from mermaid syntax, without a browser. Use when asked to draw, visualize or update a flowchart, architecture, sequence, class, ER, state, C4, circuit breaker, cycle, gantt, timeline, mindmap, pie, quadrant, journey or git graph diagram, or a bar or line chart, or to render or check a .mmd file.
 ---
 
 # Drawing diagrams with merslim
@@ -37,6 +37,7 @@ which lines it could not read, so you can fix them before anyone sees the result
 | `--scale 3` | Resolution of a PNG, default 2 |
 | `--font path/to/font.ttf` | Font for a PNG, if it fails with "No fonts found" |
 | `--dark` | Dark colors |
+| `--look modern` | Pastel fills and strong outlines, see below |
 | `--look sketch` | Hand-drawn, see below |
 | `--look technical` | Grayscale with right-angled lines, see below |
 | `--look presentation` | Solid brand colors for slides, see below |
@@ -52,6 +53,7 @@ Exit codes: 0 ok, 1 could not read, parse or write, 2 wrong usage, 3 warnings (`
 | Look | Use for |
 |---|---|
 | `default` | Most diagrams: READMEs and docs |
+| `modern` | Blog posts, product docs and slides that should look polished in color |
 | `sketch` | Drafts and ideas still open for discussion |
 | `technical` | Specs, papers and black-and-white print. Colors turn gray, so do not rely on them |
 | `presentation` | Slides and reports for sales, marketing, finance or management. Pass their brand color as `--accent`; the default is navy |
@@ -73,7 +75,7 @@ turn it off with `highlight: none`.
 
 In every look, `highlight` fades all but what it names: a node, participant,
 task, branch or section. For critical paths in a flowchart, state, class, ER,
-architecture or C4 diagram, list them:
+architecture, C4 or cycle diagram, list them:
 
 ```yaml
 ---
@@ -194,6 +196,27 @@ stateDiagram-v2
   check --> Published : approved
   check --> Draft : rejected
   Published --> [*]
+```
+
+### Circuit breaker and other cycles
+
+States on a ring, clockwise from the top. Flowchart syntax without subgraphs.
+`circuitBreaker` colors Closed, Open and Half-open by meaning; on its own, without
+any lines below it, it draws the standard diagram.
+
+```mermaid
+circuitBreaker
+  HalfOpen[Half-open] -->|Success| Closed
+  Closed -->|Too many failures| Open
+  Open -->|Timeout elapsed| HalfOpen
+  HalfOpen -.->|Failure| Open
+```
+
+For any other loop, use `cycle`. Best with 3 to 8 states:
+
+```mermaid
+cycle
+  Plan --> Build --> Measure --> Learn --> Plan
 ```
 
 ### Gantt

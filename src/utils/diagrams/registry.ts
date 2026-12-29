@@ -15,6 +15,7 @@ import type {
   ArchitectureIR,
   C4IR,
   ClassDiagramIR,
+  CycleIR,
   DiagramIR,
   DiagramType,
   ERDiagramIR,
@@ -77,7 +78,9 @@ export type IRForType<T extends DiagramType> = T extends 'flowchart'
                             ? GitGraphIR
                             : T extends 'xychart'
                               ? XYChartIR
-                              : DiagramIR;
+                              : T extends 'cycle'
+                                ? CycleIR
+                                : DiagramIR;
 
 export interface RendererProps<T extends DiagramType = DiagramType> {
   ir: IRForType<T>;

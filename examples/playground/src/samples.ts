@@ -8,6 +8,23 @@ export const SAMPLES: Record<string, { label: string; source: string }> = {
   C --> E((Done))
   D --> E`,
   },
+  circuitbreaker: {
+    label: 'Circuit breaker',
+    source: `circuitBreaker
+  HalfOpen[Half-open] -->|Success| Closed
+  Closed -->|Too many failures| Open
+  Open -->|Timeout elapsed| HalfOpen
+  HalfOpen -.->|Failure| Open`,
+  },
+  cycle: {
+    label: 'Cycle',
+    source: `cycle
+  Plan -->|sprint| Build
+  Build -->|deploy| Measure
+  Measure -->|insights| Learn
+  Learn -->|ideas| Plan
+  Measure -.->|rollback| Build`,
+  },
   sequence: {
     label: 'Sequence',
     source: `sequenceDiagram

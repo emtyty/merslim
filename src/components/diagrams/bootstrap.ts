@@ -19,6 +19,11 @@ export function bootstrapDiagramRenderers(): void {
   });
 
   register({
+    type: 'cycle',
+    loader: () => import('./CycleRenderer'),
+  });
+
+  register({
     type: 'er',
     loader: () => import('./ERRenderer'),
   });

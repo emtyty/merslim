@@ -135,6 +135,7 @@ function barNames(ir: XYChartIR): string[] {
 // Neighbours stay apart for color-blind readers, and every color has a
 // contrast of at least 3:1 on both the light and the dark canvas.
 const SERIES_COLORS = ['#3b82f6', '#d97706', '#059669', '#ef4444', '#8b5cf6', '#0891b2', '#db2777', '#65a30d'];
+const MODERN_SERIES = ['#4a6ff3', '#b87d0f', '#139c75', '#de586a', '#8a5bd0', '#1c93ab', '#c94f8c', '#6b8f2a'];
 /** Tell lines apart where color can't: in grayscale, and past the last color. */
 const DASHES = ['', '7 4', '2 4', '10 4 2 4'];
 
@@ -238,7 +239,7 @@ export function buildXYChartSvg(ir: XYChartIR, options: BuildOptions = {}): stri
 
   // ── Series
   const paint = (index: number) => {
-    const shades = brand?.series ?? (technical ? TECHNICAL_SHADES : SERIES_COLORS);
+    const shades = brand?.series ?? (technical ? TECHNICAL_SHADES : options.look === 'modern' ? MODERN_SERIES : SERIES_COLORS);
     const dash = DASHES[(technical ? index : Math.floor(index / shades.length)) % DASHES.length];
     return { color: shades[index % shades.length], dash: dash && ` stroke-dasharray="${dash}"` };
   };

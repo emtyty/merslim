@@ -17,7 +17,7 @@ async function draw(source: string, look?: DiagramLook, dark = false): Promise<s
 const parse = (svg: string) => new DOMParser().parseFromString(svg, 'image/svg+xml');
 const texts = (svg: string) => [...parse(svg).querySelectorAll('text')].map((t) => t.textContent);
 
-describe.each(['sketch', 'technical', 'presentation'] as const)('%s look', (look) => {
+describe.each(['modern', 'sketch', 'technical', 'presentation'] as const)('%s look', (look) => {
   it.each(COMPAT_CORPUS.map((e) => [e.name, e.source]))('draws the same content: %s', async (_name, source) => {
     for (const dark of [false, true]) {
       const svg = await draw(source, look, dark);

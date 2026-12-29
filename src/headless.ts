@@ -24,6 +24,7 @@ export {
   flowchartToSvg,
   sequenceToSvg,
   classToSvg,
+  cycleToSvg,
   stateToSvg,
   erToSvg,
   mindmapToSvg,

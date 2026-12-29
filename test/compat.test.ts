@@ -98,7 +98,7 @@ describe('Corpus health', () => {
     const expected = [
       'flowchart', 'sequence', 'er', 'class', 'state',
       'gantt', 'timeline', 'pie', 'quadrant', 'journey',
-      'mindmap', 'architecture', 'c4', 'gitgraph', 'xychart',
+      'mindmap', 'architecture', 'c4', 'gitgraph', 'xychart', 'cycle',
     ];
     for (const t of expected) expect(covered).toContain(t);
   });
