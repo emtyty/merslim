@@ -27,6 +27,7 @@ import type {
   PieChartIR,
   QuadrantChartIR,
   SequenceIR,
+  StageTimelineIR,
   StateDiagramIR,
   TimelineIR,
   XYChartIR,
@@ -80,7 +81,9 @@ export type IRForType<T extends DiagramType> = T extends 'flowchart'
                               ? XYChartIR
                               : T extends 'cycle'
                                 ? CycleIR
-                                : DiagramIR;
+                                : T extends 'stagetimeline'
+                                  ? StageTimelineIR
+                                  : DiagramIR;
 
 export interface RendererProps<T extends DiagramType = DiagramType> {
   ir: IRForType<T>;

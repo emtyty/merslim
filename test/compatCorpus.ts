@@ -23,7 +23,7 @@ export interface CompatEntry {
   type:
     | 'flowchart' | 'sequence' | 'er' | 'class' | 'state'
     | 'gantt' | 'timeline' | 'pie' | 'quadrant' | 'journey'
-    | 'mindmap' | 'architecture' | 'c4' | 'gitgraph' | 'xychart' | 'cycle';
+    | 'mindmap' | 'architecture' | 'c4' | 'gitgraph' | 'xychart' | 'cycle' | 'stagetimeline';
   source: string;
   expect: CompatExpectation;
   /** Free-text reason — shown in the test output for known-gap entries. */
@@ -566,6 +566,30 @@ config:
 ---
 xychart
   bar [1, 2]`,
+  },
+
+  {
+    name: 'xychart: stacked bars, markers and values not measured (ours, not in mermaid)',
+    type: 'xychart',
+    expect: 'parses',
+    source: `xychart-beta stacked
+      x-axis ["28 Dec", "29 Dec"]
+      bar "Real" [25, 120]
+      bar "Noise" [220, null "export failed"]
+      marker "29 Dec" "Release 2.4"`,
+  },
+
+  // ── Stage timeline ─────────────────────────────────────────────────────
+  {
+    name: 'stage timeline (ours, not in mermaid)',
+    type: 'stagetimeline',
+    expect: 'parses',
+    source: `stageTimeline
+      title "Time to each stage"
+      unit minutes
+      stages [Triage, "Human response", Merge]
+      row channel-a [2, 25, 480]
+      row "channel b" [3, 90, null]`,
   },
 
   // ── Journey ────────────────────────────────────────────────────────────

@@ -11,7 +11,7 @@ import { emphasize, findLabel, highlightList } from './highlight';
 import { soleMaximum } from './presentation';
 import { escXml, palette, svgOpen, tspans, type BuildOptions } from './svgBuilders';
 import type { XYChartIR, XYChartSeries } from './types';
-import { MAX_VALUE } from './xyChartParser';
+import { MAX_VALUE, markerPlace, stackSpans } from './xyChartParser';
 
 // ── Scales ───────────────────────────────────────────────────────────────
 
@@ -30,6 +30,8 @@ interface Resolved {
   /** `min` is where the axis starts; it is above `max` on a reversed axis. */
   value: Range;
   ticks: number[];
+  /** Where stacked bars start and end, for each bar series. */
+  spans?: ([from: number, to: number] | null)[][];
 }
 
 /** Round steps covering a range, about `count` of them. */
@@ -63,6 +65,14 @@ function resolve(ir: XYChartIR): Resolved {
   const slots = named ? named.length : longest;
   const series = ir.series.map((s) => ({ ...s, values: s.values.slice(0, slots).map((v) => (usable(v) ? v : null)) }));
   const xRange = named ? undefined : ir.xAxis.range;
+  const bars = series.filter((s) => s.kind === 'bar');
+  const spans = ir.stacked && bars.length > 1 ? stackSpans(bars) : undefined;
+  if (spans) {
+    // Parts of a stack belong together by position, so a short series ends
+    // early rather than being spread over the whole axis.
+    const longestBar = bars.reduce((n, s) => Math.max(n, s.values.length), 0);
+    for (const s of bars) while (s.values.length < longestBar) s.values.push(null);
+  }
   const categories = named ?? (xRange ? undefined : Array.from({ length: slots }, (_, i) => String(i + 1)));
 
   let value = ir.yAxis.range;
@@ -71,7 +81,8 @@ function resolve(ir: XYChartIR): Resolved {
     let lo = series.some((s) => s.kind === 'bar') ? 0 : Infinity;
     let hi = lo === 0 ? 0 : -Infinity;
     for (const s of series) {
-      for (const v of s.values) {
+      const ends = spans && s.kind === 'bar' ? spans[bars.indexOf(s)].map((span) => span?.[1] ?? null) : s.values;
+      for (const v of ends) {
         if (v === null) continue;
         lo = Math.min(lo, v);
         hi = Math.max(hi, v);
@@ -88,7 +99,7 @@ function resolve(ir: XYChartIR): Resolved {
     const room = Math.abs(value.min) * 0.1 || 1;
     value = { min: value.min - room, max: value.min + room };
   }
-  return { series, slots, categories, xRange, value, ticks: ticksIn(value, 5) };
+  return { series, slots, categories, xRange, value, ticks: ticksIn(value, 5), spans };
 }
 
 /** Position of `v` along a range, 0 to 1 inside it. */
@@ -106,7 +117,7 @@ function baseline({ min, max }: Range): number {
   return Math.max(Math.min(min, max), Math.min(Math.max(min, max), 0));
 }
 
-function formatNumber(v: number, grouped = true): string {
+export function formatNumber(v: number, grouped = true): string {
   const n = Number(v.toPrecision(12));
   if (n === 0) return '0';
   if (Math.abs(n) >= 1e15 || Math.abs(n) < 1e-6) return n.toExponential().replace('e+', 'e');
@@ -114,11 +125,37 @@ function formatNumber(v: number, grouped = true): string {
   return (grouped ? whole.replace(/\B(?=(\d{3})+$)/g, ',') : whole) + (part ? `.${part}` : '');
 }
 
-const oneLine = (text: string) => splitOnBr(text).join(' ');
+export const oneLine = (text: string) => splitOnBr(text).join(' ');
 
 /** What the `i`-th of `total` values in a series is called on the x axis. */
 function nameAt({ categories, xRange }: Resolved, i: number, total: number): string {
   return categories ? oneLine(categories[i]) : formatNumber(spread(xRange!, i, total), false);
+}
+
+/** What was given as not measured, by name, with the parts it applies to. */
+export function unmeasuredNote(entries: { name: string; part?: string; note?: string }[]): string | undefined {
+  const byName = new Map<string, string[]>();
+  for (const { name, part, note } of entries) {
+    const detail = [part, note].filter(Boolean).join(': ');
+    byName.set(name, [...(byName.get(name) ?? []), ...(detail ? [detail] : [])]);
+  }
+  if (byName.size === 0) return undefined;
+  return `Not measured: ${[...byName].map(([name, details]) => (details.length > 0 ? `${name} (${details.join('; ')})` : name)).join(', ')}`;
+}
+
+function missingValues(ir: XYChartIR, resolved: Resolved): string | undefined {
+  const { series, slots } = resolved;
+  const missing = series.map((s) => (s.unmeasured ?? []).filter((i) => i < slots));
+  return unmeasuredNote(
+    series.flatMap((s, k) =>
+      missing[k].map((i) => ({
+        name: nameAt(resolved, i, s.values.length),
+        // The series only matters if another one has a value there.
+        part: s.name && !missing.every((m) => m.includes(i)) ? oneLine(s.name) : undefined,
+        note: s.labels?.[i] && oneLine(s.labels[i]),
+      })),
+    ),
+  );
 }
 
 /** What can be highlighted: categories with bars, then whole series. */
@@ -150,6 +187,12 @@ const PLOT_W = 600;
 const PLOT_W_MAX = 2400;
 const PLOT_H = 340;
 
+/** One color per series, in the shades of the look. */
+export function seriesColors(options: BuildOptions): string[] {
+  const { brand, nova } = palette(options);
+  return brand?.series ?? (options.look === 'technical' ? TECHNICAL_SHADES : options.look === 'modern' ? MODERN_SERIES : nova ? NOVA_SERIES : SERIES_COLORS);
+}
+
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
 export function buildXYChartSvg(ir: XYChartIR, options: BuildOptions = {}): string {
@@ -158,8 +201,10 @@ export function buildXYChartSvg(ir: XYChartIR, options: BuildOptions = {}): stri
   const technical = options.look === 'technical';
   const across = ir.horizontal ?? false;
   const resolved = resolve(ir);
-  const { series, slots, categories, xRange, value, ticks } = resolved;
+  const { series, slots, categories, xRange, value, ticks, spans } = resolved;
   const bars = series.filter((s) => s.kind === 'bar');
+  /** Bars next to each other in one category. */
+  const lanes = spans ? 1 : bars.length;
 
   // Everything is placed relative to the top left of the plot; the canvas is
   // fitted around it at the end.
@@ -183,7 +228,7 @@ export function buildXYChartSvg(ir: XYChartIR, options: BuildOptions = {}): stri
 
   // ── Size of the plot
   const count = Math.max(1, slots);
-  const barRoom = bars.length * 10 + 8;
+  const barRoom = lanes * 10 + 8;
   const sideLabels = across && categories ? categories.map((c) => wrapText(c, 28)) : [];
   const rowH = sideLabels.reduce((h, l) => Math.max(h, l.length * LINE_H + 8), Math.max(28, barRoom));
   const length = across
@@ -238,9 +283,20 @@ export function buildXYChartSvg(ir: XYChartIR, options: BuildOptions = {}): stri
     });
   }
 
+  // ── Markers. Their labels go above all else, so they are drawn later.
+  const behindSeries = parts.length;
+  const markers = (ir.markers ?? []).flatMap((m) => {
+    const place = markerPlace(ir, m);
+    if (place === null) return [];
+    const p = categories ? (place + 0.5) * band : inset + fraction(place, xRange!) * (length - inset * 2);
+    return [{ p, label: oneLine(m.label) }];
+  });
+  /** Whether a marker runs through here, where a value label would sit. */
+  const marked = (p: number) => markers.some((m) => Math.abs(m.p - p) < 1);
+
   // ── Series
+  const shades = seriesColors(options);
   const paint = (index: number) => {
-    const shades = brand?.series ?? (technical ? TECHNICAL_SHADES : options.look === 'modern' ? MODERN_SERIES : nova ? NOVA_SERIES : SERIES_COLORS);
     const dash = DASHES[(technical ? index : Math.floor(index / shades.length)) % DASHES.length];
     return { color: shades[index % shades.length], dash: dash && ` stroke-dasharray="${dash}"` };
   };
@@ -255,15 +311,17 @@ export function buildXYChartSvg(ir: XYChartIR, options: BuildOptions = {}): stri
   const [lo, hi] = [Math.min(value.min, value.max), Math.max(value.min, value.max)];
   const labels: (() => void)[] = [];
 
-  const thick = Math.max(0.5, Math.min(brand ? BAR_MAX_WIDE : BAR_MAX, (band * 0.84 - BAR_GAP * (bars.length - 1)) / Math.max(1, bars.length)));
-  const gap = bars.length > 1 ? Math.min(BAR_GAP, band * 0.1) : 0;
-  const group = bars.length * thick + (bars.length - 1) * gap;
+  const thick = Math.max(0.5, Math.min(brand ? BAR_MAX_WIDE : BAR_MAX, (band * 0.84 - BAR_GAP * (lanes - 1)) / Math.max(1, lanes)));
+  const gap = lanes > 1 ? Math.min(BAR_GAP, band * 0.1) : 0;
+  const group = lanes * thick + (lanes - 1) * gap;
   const zero = up(baseline(value));
   // Values go on the bars if there is room for all of them, and no line that
   // would run across them.
   const onlyBars = brand !== undefined && bars.length === series.length;
-  const room = bars.length > 1 ? thick + gap : band - 6;
-  const numbered = onlyBars && bars.every((s) => s.values.every((v) => v === null || (across ? thick >= 12 : estimateTextWidth(formatNumber(v), 11) <= room)));
+  const room = lanes > 1 ? thick + gap : band - 6;
+  // A stack shows its total, unless a part of it is unknown.
+  const totals = spans && Array.from({ length: slots }, (_, i) => bars.reduce((sum: number | null, s) => (sum === null || (s.values[i] ?? null) === null ? null : sum + s.values[i]!), 0));
+  const numbered = onlyBars && (totals ? [totals] : bars.map((s) => s.values)).every((values) => values.every((v) => v === null || (across ? thick >= 12 : estimateTextWidth(formatNumber(v), 11) <= room)));
   // A single series gets the highlight color. With more, colors tell the
   // series apart, so the other bars fade instead.
   const single = onlyBars && bars.length === 1;
@@ -283,29 +341,53 @@ export function buildXYChartSvg(ir: XYChartIR, options: BuildOptions = {}): stri
     single || (!anyNamed && inNames.length === 0) ? markup : emphasize(markup, isNamed(s) || isChosen(i, s.values.length) ? kept : 'faded');
   const barFill = (s: XYChartSeries, i: number, color: string): string =>
     nova && series.length === 1 && isChosen(i, s.values.length) ? nova.accent : brand && single && (wanted ? isChosen(i, s.values.length) : i === peak) ? brand.highlight.fill : color;
+  const labelBar = (label: string | undefined, tip: number, from: number, center: number) => {
+    if (!label) return;
+    const away = Math.sign(tip - zero) || (across ? 1 : -1);
+    const middle = from + thick / 2;
+    const aside = marked(center) && Math.abs(middle - center) < 1;
+    labels.push(() =>
+      across
+        ? text([oneLine(label)], tip + away * 6, middle + (aside ? -4 : 4), away > 0 ? 'start' : 'end', 11, ink)
+        : text([oneLine(label)], middle + (aside ? 5 : 0), tip + (away > 0 ? 14 : -6), aside ? 'start' : 'middle', 11, ink),
+    );
+  };
   let barIndex = 0;
   series.forEach((s, index) => {
     if (s.kind !== 'bar') return;
     const { color } = paint(index);
-    const offset = barIndex++ * (thick + gap) - group / 2;
+    const own = spans?.[barIndex];
+    const offset = (spans ? 0 : barIndex) * (thick + gap) - group / 2;
+    barIndex++;
     s.values.forEach((v, i) => {
       if (v === null) return;
-      const from = along(i, s.values.length) + offset;
-      const tip = up(Math.max(lo, Math.min(hi, v)));
-      const cut = v < lo || v > hi;
-      const d = barPath(across, from, thick, zero, tip, technical || cut ? 0 : 4);
+      const center = along(i, s.values.length);
+      const from = center + offset;
+      const inRange = (n: number) => Math.max(lo, Math.min(hi, n));
+      const [start, end] = own?.[i] ?? [0, v];
+      const tip = up(inRange(end));
+      const cut = end < lo || end > hi;
+      // Only the last part of a stack is rounded; the others leave a gap.
+      const last = !spans || !bars.slice(barIndex).some((other) => (other.values[i] ?? 0) * v > 0);
+      let foot = spans ? up(inRange(start)) : zero;
+      if (start !== 0) foot += Math.sign(tip - foot) * Math.min(1.5, Math.abs(tip - foot) / 3);
+      const d = barPath(across, from, thick, foot, tip, technical || cut || !last ? 0 : 4);
       const bar = `<g>${tooltip(s, i, v)}<path d="${d}" fill="${barFill(s, i, color)}"${barOutline(color)}/></g>`;
       parts.push(showBar(s, i, bar));
-      const label = s.labels?.[i] || (numbered ? formatNumber(v) : undefined);
-      if (!label) return;
-      const away = Math.sign(tip - zero) || (across ? 1 : -1);
-      labels.push(() =>
-        across
-          ? text([oneLine(label)], tip + away * 6, from + thick / 2 + 4, away > 0 ? 'start' : 'end', 11, ink)
-          : text([oneLine(label)], from + thick / 2, tip + (away > 0 ? 14 : -6), 'middle', 11, ink),
-      );
+      if (!spans) labelBar(s.labels?.[i] || (numbered ? formatNumber(v) : undefined), tip, from, center);
     });
   });
+  // The parts of a stack are too close for labels, so they go on its end.
+  if (spans) {
+    totals!.forEach((total, i) => {
+      const own = bars.flatMap((s) => (s.values[i] !== null && s.labels?.[i] ? [s.labels[i]] : []));
+      if (numbered && total !== null) own.unshift(formatNumber(total));
+      const ends = spans.flatMap((s) => (s[i] ? [s[i]![1]] : []));
+      const [least, most] = [Math.min(0, ...ends), Math.max(0, ...ends)];
+      const center = along(i, bars[0].values.length);
+      labelBar(own.join(', '), up(Math.max(lo, Math.min(hi, most > 0 ? most : least))), center - thick / 2, center);
+    });
+  }
 
   // Zero is only worth a line of its own when bars stand on it.
   if (across) line(zero, 0, zero, height, common.subtle);
@@ -344,11 +426,36 @@ export function buildXYChartSvg(ir: XYChartIR, options: BuildOptions = {}): stri
       if (!alone && !label && band < 14) return;
       const [cx, cy] = at(i, v).split(' ').map(Number);
       parts.push(`<g>${tooltip(s, i, v)}<circle cx="${cx}" cy="${cy}" r="4.5" fill="${color}" stroke="${common.canvasBg}" stroke-width="2"/></g>`);
-      if (label) labels.push(() => (across ? text([oneLine(label)], cx + 9, cy + 4, 'start', 11, ink) : text([oneLine(label)], cx, cy - 10, 'middle', 11, ink)));
+      const aside = marked(across ? cy : cx);
+      if (label) labels.push(() => (across ? text([oneLine(label)], cx + 9, cy + (aside ? -4 : 4), 'start', 11, ink) : text([oneLine(label)], cx + (aside ? 5 : 0), cy - 10, aside ? 'start' : 'middle', 11, ink)));
     });
     parts.push(showSeries(s, parts.splice(first).join('')));
   });
   for (const draw of labels) draw();
+
+  // Labels fly from their line like flags. Going from the last to the first,
+  // each one clears those after it, so no line runs through a label.
+  const flags: { from: number; tier: number }[] = [];
+  const [edge, top0] = [box.x1 + 8, box.y0 - 4];
+  const markerLines: string[] = [];
+  const dashed = (x1: number, y1: number, x2: number, y2: number) =>
+    markerLines.push(`<line x1="${r2(x1)}" y1="${r2(y1)}" x2="${r2(x2)}" y2="${r2(y2)}" stroke="${common.subtle}" stroke-width="1.5" stroke-dasharray="5 4"/>`);
+  if (across) {
+    for (const p of new Set(markers.map((m) => m.p))) {
+      dashed(0, p, edge - 4, p);
+      text([markers.filter((m) => m.p === p).map((m) => m.label).join(', ')], edge, p + 4, 'start', 11, ink);
+    }
+  } else {
+    for (const { p, label } of [...markers].sort((a, b) => b.p - a.p)) {
+      const reach = p + 5 + estimateTextWidth(label, 11) + 8;
+      const tier = flags.reduce((t, f) => (f.from < reach ? Math.max(t, f.tier + 1) : t), 0);
+      flags.push({ from: p, tier });
+      const y = top0 - tier * LINE_H;
+      dashed(p, height, p, y - 10);
+      text([label], p + 5, y, 'start', 11, ink);
+    }
+  }
+  parts.splice(behindSeries, 0, ...markerLines);
 
   // ── Titles and legend, around what is there by now
   const below = across ? ir.yAxis.title : ir.xAxis.title;
@@ -361,6 +468,9 @@ export function buildXYChartSvg(ir: XYChartIR, options: BuildOptions = {}): stri
     cover(x - 13, height / 2 - half, x, height / 2 + half);
     parts.push(`<text x="${r2(x)}" y="${r2(height / 2)}" text-anchor="middle" font-size="13" ${ink} transform="rotate(-90 ${r2(x)} ${r2(height / 2)})">${escXml(label)}</text>`);
   }
+
+  const missing = missingValues(ir, resolved);
+  if (missing) text(wrapText(missing, Math.floor(width / 6.5)), 0, box.y1 + 20, 'start', 11);
 
   const rows: { x: number; name: string; index: number }[][] = [];
   let rowW = Infinity;
@@ -427,7 +537,8 @@ const POINTS = ['●', '◆', '○', '◇'];
 /** Text chart with one row per value, next to the number itself. Rows run
  *  sideways for both orientations: that leaves room for names and numbers. */
 export function buildXYChartAscii(ir: XYChartIR): string {
-  const { series, slots, categories, xRange, value } = resolve(ir);
+  const resolved = resolve(ir);
+  const { series, slots, categories, xRange, value, spans } = resolved;
   const out: string[] = [];
   if (ir.title) out.push(oneLine(ir.title), '═'.repeat(Math.max(4, displayWidth(oneLine(ir.title)))), '');
 
@@ -450,6 +561,11 @@ export function buildXYChartAscii(ir: XYChartIR): string {
   const rows = new Map<string, { label: string; order: number; cells: string[] }>();
   const zero = Math.round(fraction(start, value) * BAR_CELLS);
   if (categories) categories.forEach((c, i) => rows.set(String(i), { label: truncate(oneLine(c), LABEL_CELLS), order: i, cells: [] }));
+  const stackRows = new Map<number, string>();
+  if (spans) {
+    const parts = series.flatMap((s, k) => (s.kind === 'bar' ? [{ s, mark: marks[k] }] : []));
+    for (let i = 0; i < parts[0].s.values.length; i++) stackRows.set(i, stackedTextBar(parts, spans, i, zero, value));
+  }
   series.forEach((s, k) => {
     for (let i = 0; i < Math.min(slots, s.values.length); i++) {
       const v = s.values[i];
@@ -457,20 +573,55 @@ export function buildXYChartAscii(ir: XYChartIR): string {
       const id = categories ? String(i) : formatNumber(x, false);
       let row = rows.get(id);
       if (!row) rows.set(id, (row = { label: id, order: x, cells: [] }));
-      if (v !== null) row.cells.push(textBar(s.kind, marks[k], zero, fraction(v, value), [formatNumber(v), oneLine(s.labels?.[i] ?? '')].filter(Boolean).join(' ')));
+      if (spans && s.kind === 'bar') {
+        // One bar for all parts, in the place of the first.
+        const stack = stackRows.get(i);
+        stackRows.delete(i);
+        if (stack) row.cells.push(stack);
+      } else if (v !== null) row.cells.push(textBar(s.kind, marks[k], zero, fraction(v, value), [formatNumber(v), oneLine(s.labels?.[i] ?? '')].filter(Boolean).join(' ')));
     }
   });
 
   const sorted = [...rows.values()];
   if (!categories) sorted.sort((a, b) => (a.order - b.order) * (xRange!.max < xRange!.min ? -1 : 1));
   const labelW = sorted.reduce((w, r) => Math.max(w, displayWidth(r.label)), 0);
-  const grouped = series.length > 1;
+  const grouped = spans ? series.some((s) => s.kind === 'line') : series.length > 1;
   sorted.forEach((row, i) => {
     if (grouped && i > 0) out.push('');
     const cells = row.cells.length > 0 ? row.cells : [`${' '.repeat(zero)}│`];
     cells.forEach((cell, k) => out.push(`${padRight(k === 0 ? row.label : '', labelW)}  ${cell}`.trimEnd()));
   });
+  const markers = (ir.markers ?? []).filter((m) => markerPlace(ir, m) !== null).map((m) => `${oneLine(m.at)}: ${oneLine(m.label)}`);
+  const missing = missingValues(ir, resolved);
+  if (markers.length > 0) out.push('', `Markers: ${markers.join(', ')}`);
+  if (missing) out.push('', missing);
   return out.join('\n');
+}
+
+/** All parts of one stack in a row, then `1 + 2 = 3`. Empty without values. */
+function stackedTextBar(parts: { s: XYChartSeries; mark: string }[], spans: NonNullable<Resolved['spans']>, i: number, zero: number, value: Range): string {
+  const cells: string[] = Array.from({ length: BAR_CELLS + 1 }, () => ' ');
+  const cell = (v: number) => Math.round(Math.max(0, Math.min(1, fraction(v, value))) * BAR_CELLS);
+  const numbers: string[] = [];
+  const notes: string[] = [];
+  let total: number | null = 0;
+  let cut = false;
+  parts.forEach(({ s, mark }, k) => {
+    const v = s.values[i];
+    numbers.push(v === null ? '?' : formatNumber(v));
+    const span = spans[k][i];
+    if (v === null || !span) return void (total = null);
+    if (total !== null) total += v;
+    if (s.labels?.[i]) notes.push(oneLine(s.labels[i]));
+    const [a, b] = span.map(cell).sort((x, y) => x - y);
+    for (let c = a; c <= b; c++) if (c !== zero && (cells[c] === ' ' || c > a)) cells[c] = mark;
+    const at = fraction(span[1], value);
+    if (at > 1 + 1e-9 || at < -1e-9) cut = true;
+  });
+  if (numbers.every((n) => n === '?')) return '';
+  cells[zero] = '│';
+  const sum = total === null ? '' : ` = ${formatNumber(total)}`;
+  return `${cells.join('').trimEnd()}${cut ? '…' : ''} ${[numbers.join(' + ') + sum, ...notes].join(' ')}`;
 }
 
 function textBar(kind: 'bar' | 'line', mark: string, zero: number, at: number, label: string): string {

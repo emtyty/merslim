@@ -1,6 +1,6 @@
 ---
 name: merslim
-description: Draw a diagram as an SVG or PNG file or as plain text from mermaid syntax, without a browser. Use when asked to draw, visualize or update a flowchart, architecture, sequence, class, ER, state, C4, circuit breaker, cycle, gantt, timeline, mindmap, pie, quadrant, journey or git graph diagram, or a bar or line chart, or to render or check a .mmd file.
+description: Draw a diagram as an SVG or PNG file or as plain text from mermaid syntax, without a browser. Use when asked to draw, visualize or update a flowchart, architecture, sequence, class, ER, state, C4, circuit breaker, cycle, gantt, timeline, mindmap, pie, quadrant, journey or git graph diagram, a bar, stacked bar or line chart, or a stage timeline (time to triage, ticket, merge), or to render or check a .mmd file.
 ---
 
 # Drawing diagrams with merslim
@@ -15,7 +15,7 @@ package on npm is an old version without this command, so do not use
 `npx merslim` or install it from npm. Wherever this page says `merslim`, run:
 
 ```bash
-npx -y --allow-remote=root https://github.com/emtyty/merslim/releases/download/v0.6.0/merslim-0.6.0.tgz
+npx -y --allow-remote=root https://github.com/emtyty/merslim/releases/download/v0.7.0/merslim-0.7.0.tgz
 ```
 
 The first run downloads it, which takes a few seconds. The source code is at
@@ -27,7 +27,7 @@ https://github.com/emtyty/merslim.
 2. Render it:
 
    ```bash
-   npx -y --allow-remote=root https://github.com/emtyty/merslim/releases/download/v0.6.0/merslim-0.6.0.tgz render diagram.mmd -o diagram.svg
+   npx -y --allow-remote=root https://github.com/emtyty/merslim/releases/download/v0.7.0/merslim-0.7.0.tgz render diagram.mmd -o diagram.svg
    ```
 
    For a chat message, a slide or anywhere else that needs an image, use `-o diagram.png`.
@@ -272,6 +272,36 @@ xychart-beta
   y-axis "EUR (k)"
   bar "Actual" [42, 48, 61]
   line "Target" [50, 52, 55]
+```
+
+Add `stacked` after `xychart-beta` to show what a total is made of. `marker` draws
+a line at one category, such as a release. For a value that was not measured,
+write `null`, never `0` or a guess: it is listed under the chart. Text in quotes
+after a value is drawn next to it, instead of the number.
+
+```mermaid
+xychart-beta stacked
+  title "Errors: real vs noise"
+  x-axis ["28 Dec", "29 Dec", "30 Dec"]
+  y-axis "errors"
+  bar "Real" [25, 120, 60]
+  bar "Noise" [220, 180, null "log export failed"]
+  marker "29 Dec" "Release 2.4"
+```
+
+### Stage timeline
+
+How long each row took to reach each stage, on a log scale. Every value counts
+from the start, not from the stage before. One value per stage; `null` if it was
+not reached or not measured.
+
+```mermaid
+stageTimeline
+  title "Time from first alert to each stage"
+  unit minutes
+  stages [Triage, "Human response", Ticket, Merge]
+  row channel-a [2, 25, 60, 480]
+  row channel-b [3, 90, 270, null]
 ```
 
 ### Timeline, pie, quadrant, journey, git graph

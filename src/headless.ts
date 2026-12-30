@@ -13,7 +13,7 @@ export { parseToIR, detectDiagramType } from './utils/diagrams/parser';
 //   - Position-taking power-user builders (`buildFlowchartSvg(ir, positions)`
 //     etc.) for callers who want to compute layout themselves.
 //
-// Chart-shaped builders (pie, quadrant, xychart, journey, gantt, timeline, c4,
+// Chart-shaped builders (pie, quadrant, xychart, stagetimeline, journey, gantt, timeline, c4,
 // architecture, gitgraph) don't need layout — they're one-call already.
 export {
   renderDiagram,
@@ -76,6 +76,9 @@ export { sourceToAscii, asciiFromIR } from './utils/diagrams/asciiSource';
 
 // XY charts, as SVG and as text.
 export { buildXYChartSvg, buildXYChartAscii } from './utils/diagrams/xyChart';
+
+// Stage timelines, as SVG and as text.
+export { buildStageTimelineSvg, buildStageTimelineAscii } from './utils/diagrams/stageTimeline';
 
 // ── Layout primitive ─────────────────────────────────────────────────────
 export { layoutFlowchart } from './utils/diagrams/layout/dagreLayout';
