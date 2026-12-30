@@ -8,13 +8,26 @@ description: Draw a diagram as an SVG or PNG file or as plain text from mermaid 
 merslim turns mermaid source into a standalone SVG, a PNG or text. It tells you
 which lines it could not read, so you can fix them before anyone sees the result.
 
+## Running it
+
+merslim runs from its GitHub release and needs Node.js 20 or newer. The `merslim`
+package on npm is an old version without this command, so do not use
+`npx merslim` or install it from npm. Wherever this page says `merslim`, run:
+
+```bash
+npx -y --allow-remote=root https://github.com/emtyty/merslim/releases/download/v0.5.0/merslim-0.5.0.tgz
+```
+
+The first run downloads it, which takes a few seconds. The source code is at
+https://github.com/emtyty/merslim.
+
 ## Workflow
 
 1. Write the source to a `.mmd` file and keep it next to the SVG, so the diagram can be edited later.
 2. Render it:
 
    ```bash
-   npx merslim render diagram.mmd -o diagram.svg
+   npx -y --allow-remote=root https://github.com/emtyty/merslim/releases/download/v0.5.0/merslim-0.5.0.tgz render diagram.mmd -o diagram.svg
    ```
 
    For a chat message, a slide or anywhere else that needs an image, use `-o diagram.png`.
@@ -23,7 +36,7 @@ which lines it could not read, so you can fix them before anyone sees the result
 4. Check the result. If you can view images, render a PNG and look at it. Otherwise preview the structure as text:
 
    ```bash
-   npx merslim render diagram.mmd -f ascii
+   merslim render diagram.mmd -f ascii
    ```
 
 5. Tell the user where the file is, and mention any warning you could not fix.

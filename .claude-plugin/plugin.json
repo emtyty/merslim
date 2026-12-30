@@ -1,0 +1,10 @@
+{
+  "name": "merslim",
+  "version": "0.5.0",
+  "description": "Draw diagrams as SVG, PNG or text from mermaid syntax, without a browser.",
+  "author": { "name": "emtyty" },
+  "homepage": "https://github.com/emtyty/merslim#readme",
+  "repository": "https://github.com/emtyty/merslim",
+  "license": "MIT",
+  "keywords": ["diagram", "mermaid", "flowchart", "sequence", "svg", "png", "ascii"]
+}

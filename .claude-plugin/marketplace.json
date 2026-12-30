@@ -1,0 +1,12 @@
+{
+  "name": "merslim",
+  "owner": { "name": "emtyty" },
+  "description": "Diagrams from mermaid syntax, drawn without a browser.",
+  "plugins": [
+    {
+      "name": "merslim",
+      "source": "./",
+      "description": "Draw diagrams as SVG, PNG or text from mermaid syntax, without a browser."
+    }
+  ]
+}
