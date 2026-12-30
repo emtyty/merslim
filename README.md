@@ -54,7 +54,7 @@ in flowcharts; subgraphs are not drawn.
 ## Install
 
 ```bash
-npm install https://github.com/emtyty/merslim/releases/download/v0.5.0/merslim-0.5.0.tgz
+npm install https://github.com/emtyty/merslim/releases/download/v0.6.0/merslim-0.6.0.tgz
 ```
 
 Releases are published on [GitHub](https://github.com/emtyty/merslim/releases), not on npm:
@@ -154,7 +154,7 @@ rather than draw a diagram without text. Install a font there
 Install it once:
 
 ```bash
-npm install -g --allow-remote=root https://github.com/emtyty/merslim/releases/download/v0.5.0/merslim-0.5.0.tgz
+npm install -g --allow-remote=root https://github.com/emtyty/merslim/releases/download/v0.6.0/merslim-0.6.0.tgz
 ```
 
 ```bash
@@ -337,7 +337,7 @@ Every diagram type can be drawn in six ways. All of them work with `dark`.
 |---|---|---|
 | `default` | Soft colors, rounded corners, curved edges | Docs, READMEs, slides |
 | `modern` | Pastel fills, strong outlines in the same hue, bold labels; inspired by [D2](https://d2lang.com/examples/overview/) | Blog posts, product docs |
-| `nova` | Gray layers, thin lines, right-angled edges; purple only for what you [highlight](#highlight), after the [Nova style guide](https://github.com/novapizza/nova-design) | App docs, dark pages, one point to make |
+| `nova` | Gray layers, thin lines, right-angled edges; purple only for what you [highlight](#highlight), after the Nova style guide | App docs, dark pages, one point to make |
 | `sketch` | Hand-drawn lines and lettering | Drafts, brainstorming |
 | `technical` | Grayscale, square corners, right-angled edges | Specs, papers, black-and-white print |
 | `presentation` | Solid shapes in tints of one brand color, one highlight color | Slides for sales, marketing, finance |
