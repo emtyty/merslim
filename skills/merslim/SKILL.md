@@ -15,7 +15,7 @@ package on npm is an old version without this command, so do not use
 `npx merslim` or install it from npm. Wherever this page says `merslim`, run:
 
 ```bash
-npx -y --allow-remote=root https://github.com/emtyty/merslim/releases/download/v0.5.0/merslim-0.5.0.tgz
+npx -y --allow-remote=root https://github.com/emtyty/merslim/releases/download/v0.6.0/merslim-0.6.0.tgz
 ```
 
 The first run downloads it, which takes a few seconds. The source code is at
@@ -27,7 +27,7 @@ https://github.com/emtyty/merslim.
 2. Render it:
 
    ```bash
-   npx -y --allow-remote=root https://github.com/emtyty/merslim/releases/download/v0.5.0/merslim-0.5.0.tgz render diagram.mmd -o diagram.svg
+   npx -y --allow-remote=root https://github.com/emtyty/merslim/releases/download/v0.6.0/merslim-0.6.0.tgz render diagram.mmd -o diagram.svg
    ```
 
    For a chat message, a slide or anywhere else that needs an image, use `-o diagram.png`.
@@ -51,6 +51,7 @@ https://github.com/emtyty/merslim.
 | `--font path/to/font.ttf` | Font for a PNG, if it fails with "No fonts found" |
 | `--dark` | Dark colors |
 | `--look modern` | Pastel fills and strong outlines, see below |
+| `--look nova` | Gray layers with one purple accent, see below |
 | `--look sketch` | Hand-drawn, see below |
 | `--look technical` | Grayscale with right-angled lines, see below |
 | `--look presentation` | Solid brand colors for slides, see below |
@@ -67,6 +68,7 @@ Exit codes: 0 ok, 1 could not read, parse or write, 2 wrong usage, 3 warnings (`
 |---|---|
 | `default` | Most diagrams: READMEs and docs |
 | `modern` | Blog posts, product docs and slides that should look polished in color |
+| `nova` | App docs and dark pages in a quiet, gray style. Purple marks only what `--highlight` names |
 | `sketch` | Drafts and ideas still open for discussion |
 | `technical` | Specs, papers and black-and-white print. Colors turn gray, so do not rely on them |
 | `presentation` | Slides and reports for sales, marketing, finance or management. Pass their brand color as `--accent`; the default is navy |

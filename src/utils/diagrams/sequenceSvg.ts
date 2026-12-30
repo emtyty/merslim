@@ -37,12 +37,12 @@ function textAt(b: Block, x: number, y: number, attrs: string, lineHeight = LINE
 export function sequenceToSvg(ir: SequenceIR, options: BuildOptions = {}): string {
   const dark = options.dark ?? false;
   const padding = options.padding ?? 32;
-  const { common, brand } = palette(options);
+  const { common, brand, nova } = palette(options);
   const focus = focusOn(ir, options);
   const c = {
     line: dark ? '#94a3b8' : '#64748b',
     life: brand?.border ?? (dark ? '#475569' : '#cbd5e1'),
-    head: brand?.tints[0].fill ?? (dark ? '#1e293b' : '#f1f5f9'),
+    head: brand?.tints[0].fill ?? nova?.elevated ?? (dark ? '#1e293b' : '#f1f5f9'),
     headBorder: brand?.tints[0].fill ?? (dark ? '#475569' : '#cbd5e1'),
     headText: brand?.tints[0].text ?? common.text,
     label: dark ? '#cbd5e1' : '#334155',

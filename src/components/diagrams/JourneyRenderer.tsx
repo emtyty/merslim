@@ -6,7 +6,7 @@ import { buildJourneySvg, svgStringToElement } from '../../utils/diagrams/svgBui
 type JourneyRendererProps = RendererProps<'journey'>;
 
 export default function JourneyRenderer({ ir, dark = false, look, accent, highlight, handleRef }: JourneyRendererProps) {
-  const theme = getDiagramTheme(dark);
+  const theme = getDiagramTheme(dark, look);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const svg = useMemo(() => buildJourneySvg(ir, { dark, look, accent, highlight }), [ir, dark, look, accent, highlight]);

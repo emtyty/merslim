@@ -296,8 +296,10 @@ export function layoutCycle(ir: CycleIR): { boxes: Map<string, BBox>; routes: (E
 /** Kinds whose colors carry the meaning, in every palette. */
 const TONE_KIND: Record<CycleTone, NodeKind> = { good: 'service', bad: 'queue', warn: 'database' };
 
+const NOVA_TONE = { good: 'success', bad: 'danger', warn: 'warning' } as const;
+
 export function cycleToSvg(ir: CycleIR, options: BuildOptions = {}): string {
-  const { common, byKind, brand } = palette(options);
+  const { common, byKind, brand, nova } = palette(options);
   if (ir.nodes.length === 0) return svgOpen(0, 0, 100, 100, common.canvasBg) + '</svg>';
   const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
@@ -312,10 +314,14 @@ export function cycleToSvg(ir: CycleIR, options: BuildOptions = {}): string {
   const colorsOf = (node: CycleNodeIR) => {
     const base = byKind[node.tone ? TONE_KIND[node.tone] : isPlain(node) ? 'process' : node.kind];
     if (!node.tone) return base;
+    if (nova) {
+      const { fill, text } = nova[NOVA_TONE[node.tone]];
+      return { ...base, border: text, accent: text, bodyBg: fill, text };
+    }
     const s = solid?.[node.tone];
     return s ? { border: s.fill, headerBg: s.fill, accent: s.fill, bodyBg: s.fill, text: s.text, detail: s.detail } : { ...base, bodyBg: base.headerBg };
   };
-  const bad = solid ? { line: solid.bad.fill, text: solid.bad.fill } : { line: byKind.queue.accent, text: byKind.queue.text };
+  const bad = solid ? { line: solid.bad.fill, text: solid.bad.fill } : nova ? { line: nova.danger.text, text: nova.danger.text } : { line: byKind.queue.accent, text: byKind.queue.text };
 
   const parts = [
     svgOpen(minX, minY, width, height, common.canvasBg, 'Cycle diagram'),
@@ -357,5 +363,5 @@ export function cycleToSvg(ir: CycleIR, options: BuildOptions = {}): string {
     parts.push(focus.show(brand ? withShadow(shape, dark) : shape, node.id));
   }
   parts.push('</svg>');
-  return applyLook(parts.join(''), options.look);
+  return applyLook(parts.join(''), options.look, true);
 }

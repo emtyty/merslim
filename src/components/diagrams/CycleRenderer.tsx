@@ -9,7 +9,7 @@ import { svgStringToElement } from '../../utils/diagrams/svgBuilders';
 type CycleRendererProps = RendererProps<'cycle'>;
 
 export default function CycleRenderer({ ir, dark = false, look, accent, highlight, handleRef }: CycleRendererProps) {
-  const theme = getDiagramTheme(dark);
+  const theme = getDiagramTheme(dark, look);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const svg = useMemo(() => cycleToSvg(ir, { dark, look, accent, highlight }), [ir, dark, look, accent, highlight]);

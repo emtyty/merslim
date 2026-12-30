@@ -3,20 +3,22 @@
 // `presentation` are decided earlier, in the builders.
 
 import type { Emphasis } from './highlight';
+import { novaColor, novaRoles } from './nova';
 
 /**
  * - `default`: soft colors, rounded corners, curved edges.
  * - `modern`: pastel fills, strong outlines and bold labels, after D2.
+ * - `nova`: gray layers, thin lines and one purple accent, after Nova's apps.
  * - `sketch`: hand-drawn lines and lettering, for drafts.
  * - `technical`: grayscale, square corners, right-angled edges, for print.
  * - `presentation`: solid shapes in one brand color, for slides.
  */
-export type DiagramLook = 'default' | 'modern' | 'sketch' | 'technical' | 'presentation';
+export type DiagramLook = 'default' | 'modern' | 'nova' | 'sketch' | 'technical' | 'presentation';
 
-export const DIAGRAM_LOOKS: readonly DiagramLook[] = ['default', 'modern', 'sketch', 'technical', 'presentation'];
+export const DIAGRAM_LOOKS: readonly DiagramLook[] = ['default', 'modern', 'nova', 'sketch', 'technical', 'presentation'];
 
 /** Whether edges run horizontally and vertically instead of in curves. */
-export const isRightAngled = (look?: DiagramLook) => look === 'technical' || look === 'presentation';
+export const isRightAngled = (look?: DiagramLook) => look === 'technical' || look === 'presentation' || look === 'nova';
 
 /** Our names, plus mermaid's own `classic` and `handDrawn`. */
 export function parseLook(name: string): DiagramLook | undefined {
@@ -26,11 +28,13 @@ export function parseLook(name: string): DiagramLook | undefined {
   return DIAGRAM_LOOKS.find((l) => l === key);
 }
 
-export function applyLook(svg: string, look: DiagramLook = 'default'): string {
+/** `authored` is for diagrams whose colors come from the palette or from the
+ *  author, who may have picked any: those are kept as they are. */
+export function applyLook(svg: string, look: DiagramLook = 'default', authored = false): string {
   if (look === 'default' && !/<g class="(?:faded|strong|onpath)">/.test(svg)) return svg;
   const canvas = parseColor(svg.match(/<rect\b[^>]*\bfill="([^"]*)"/)?.[1] ?? '');
   const dark = canvas !== null && luminance(canvas) < 0.5;
-  const restyle = { default: () => null, modern: modernTag, sketch: sketchTag, technical: technicalTag, presentation: presentationTag }[look];
+  const restyle = { default: () => null, modern: modernTag, nova: novaTag, sketch: sketchTag, technical: technicalTag, presentation: presentationTag }[look];
   let inDefs = false;
   // The emphasis in force in each open group.
   const groups: (Emphasis | undefined)[] = [];
@@ -52,7 +56,7 @@ export function applyLook(svg: string, look: DiagramLook = 'default'): string {
     // other looks change that outline.
     if (look !== 'default' && attrs.get('class') === 'accent') return '';
     const group = groups[groups.length - 1];
-    const drawn = restyle(name, attrs, { dark, inDefs, faded: group === 'faded', selfClosed: selfClosed !== '' }) ?? tag;
+    const drawn = restyle(name, attrs, { dark, inDefs, authored, faded: group === 'faded', selfClosed: selfClosed !== '' }) ?? tag;
     // Last, on the colors of the look. It may have drawn a shape in two parts.
     return group ? drawn.replace(TAG, (_, __, n: string, r: string, s: string) => writeTag(n, emphasized.tag(n, readAttrs(r), group), s !== '')) : drawn;
   });
@@ -77,6 +81,7 @@ const TAG = /<(\/?)([a-zA-Z]+)([^<>]*?)(\/?)>/g;
 interface TagContext {
   dark: boolean;
   inDefs: boolean;
+  authored: boolean;
   faded: boolean;
   selfClosed: boolean;
 }
@@ -165,14 +170,22 @@ const EMPHASES: Emphasis[] = ['faded', 'strong', 'onpath'];
 /** Redraws the parts that step back or stand out, on top of a look. */
 function emphasis(look: DiagramLook, canvas: Rgba, dark: boolean) {
   const presentation = look === 'presentation';
+  const nova = look === 'nova' ? novaRoles(dark) : undefined;
   const paper = look === 'technical' ? gray(canvas) : canvas;
   const fade = (c: Rgba, by: number): Rgba => {
     const [r, g, b] = mix(c, paper, by);
     return [r, g, b, c[3]];
   };
   // Thin outlines are all that is left of an unfilled shape, so they fade less.
-  const line = (c: Rgba, e: 'faded' | 'strong') => (e === 'faded' ? fade(c, presentation ? 0.65 : 0.5) : strengthen(c, dark, 0.6));
-  const text = look === 'technical' ? (dark ? '#a3a3a3' : '#525252') : dark ? '#94a3b8' : '#475569';
+  const isGray = (c: Rgba) => c[0] === c[1] && c[1] === c[2];
+  const line = (c: Rgba, e: 'faded' | 'strong'): Rgba => {
+    // Grays take the accent; data and the author's colors stay what they are.
+    if (nova && e === 'strong') return isGray(c) && contrast(c, paper) >= 1.1 ? parseColor(nova.accentLine)! : c;
+    // See-through lines would vanish if they moved to the canvas as well.
+    if (nova && c[3] < 1) return [c[0], c[1], c[2], c[3] * 0.6];
+    return e === 'faded' ? fade(c, presentation ? 0.65 : 0.5) : strengthen(c, dark, 0.6);
+  };
+  const text = nova ? nova.fgTertiary : look === 'technical' ? (dark ? '#a3a3a3' : '#525252') : dark ? '#94a3b8' : '#475569';
 
   const tag = (name: string, attrs: Attrs, e: Emphasis): Attrs => {
     if (name === 'text' || name === 'tspan') {
@@ -181,6 +194,8 @@ function emphasis(look: DiagramLook, canvas: Rgba, dark: boolean) {
       return attrs;
     }
     if (e !== 'faded') {
+      // Dots have no outline to color.
+      if (nova && name === 'circle') mapColor(attrs, 'fill', (c) => (isGray(c) && contrast(c, paper) >= 3 ? parseColor(nova.accent)! : c));
       // Not the separators within a shape, nor gaps in the canvas color.
       const width = Number(attrs.get('stroke-width'));
       const stroke = parseColor(attrs.get('stroke') ?? '');
@@ -244,6 +259,35 @@ function modernTag(name: string, attrs: Attrs, { dark, inDefs, selfClosed }: Tag
   }
   const width = Number(attrs.get('stroke-width'));
   if (!inDefs && name !== 'line' && width >= 1 && width < 2) attrs.set('stroke-width', '2');
+  return writeTag(name, attrs, selfClosed);
+}
+
+// ── Nova ─────────────────────────────────────────────────────────────────
+
+const NOVA_FONT = '"Manrope", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
+
+function novaTag(name: string, attrs: Attrs, { dark, inDefs, authored, selfClosed }: TagContext): string {
+  const roles = novaRoles(dark);
+  if (name === 'svg') attrs.set('font-family', NOVA_FONT);
+  const isText = name === 'text' || name === 'tspan';
+  if (!authored) {
+    for (const key of ['fill', 'stroke'] as const) {
+      const c = parseColor(attrs.get(key) ?? '');
+      if (!c) continue;
+      const solid = formatColor([c[0], c[1], c[2], 1]);
+      const mapped = novaColor(solid, isText ? 'text' : key, dark);
+      if (mapped !== solid) attrs.set(key, mapped);
+    }
+  }
+  // Text steps back by its color, never by fading.
+  if (isText && attrs.delete('opacity') && attrs.get('fill') === roles.fg) attrs.set('fill', roles.fgSecondary);
+  if (!inDefs) {
+    const stroke = attrs.get('stroke');
+    if ((stroke === roles.line || stroke === roles.lineSubtle) && Number(attrs.get('stroke-width')) > 1) attrs.set('stroke-width', '1');
+    // Groups keep a wider radius than what is in them, pills their shape.
+    const r = Number(attrs.get('rx') ?? 0);
+    if (name === 'rect' && r > 8 && r < 14 && attrs.get('class') !== 'subgraph') attrs.set('rx', '8');
+  }
   return writeTag(name, attrs, selfClosed);
 }
 

@@ -6,7 +6,7 @@ import { buildPieSvg, svgStringToElement } from '../../utils/diagrams/svgBuilder
 type PieRendererProps = RendererProps<'pie'>;
 
 export default function PieRenderer({ ir, dark = false, look, accent, highlight, handleRef }: PieRendererProps) {
-  const theme = getDiagramTheme(dark);
+  const theme = getDiagramTheme(dark, look);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const svg = useMemo(() => buildPieSvg(ir, { dark, look, accent, highlight }), [ir, dark, look, accent, highlight]);

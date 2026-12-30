@@ -25,8 +25,9 @@ Options:
   -f, --format <name>   svg (default), png or ascii
       --dark            Dark colors
   -l, --look <name>     default, modern (pastel fills, strong outlines),
-                        sketch (hand-drawn), technical (grayscale, right
-                        angles) or presentation (solid brand colors)
+                        nova (gray layers, one purple accent), sketch
+                        (hand-drawn), technical (grayscale, right angles) or
+                        presentation (solid brand colors)
       --accent <color>  Brand color for presentation, such as "#0f4c81"
       --highlight <label>
                         What to highlight, by its label, or a path such as

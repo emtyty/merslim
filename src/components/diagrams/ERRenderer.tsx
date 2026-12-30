@@ -9,7 +9,7 @@ import { svgStringToElement } from '../../utils/diagrams/svgBuilders';
 type ERRendererProps = RendererProps<'er'>;
 
 export default function ERRenderer({ ir, dark = false, look, accent, highlight, handleRef }: ERRendererProps) {
-  const theme = getDiagramTheme(dark);
+  const theme = getDiagramTheme(dark, look);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const svg = useMemo(() => erToSvg(ir, { dark, look, accent, highlight }), [ir, dark, look, accent, highlight]);

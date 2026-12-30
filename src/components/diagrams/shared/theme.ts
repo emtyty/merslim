@@ -5,6 +5,8 @@
 // pipeline read from this file so the live diagram and the exported SVG
 // use identical colors.
 
+import type { DiagramLook } from '../../../utils/diagrams/look';
+import { novaRoles } from '../../../utils/diagrams/nova';
 import type { NodeKind } from '../../../utils/diagrams/types';
 
 export interface KindStyle {
@@ -264,6 +266,8 @@ const DARK: ThemePalette = {
   },
 };
 
-export function getDiagramTheme(dark: boolean): ThemePalette {
-  return dark ? DARK : LIGHT;
+export function getDiagramTheme(dark: boolean, look?: DiagramLook): ThemePalette {
+  const theme = dark ? DARK : LIGHT;
+  // The frame around a diagram continues its canvas.
+  return look === 'nova' ? { ...theme, canvasBg: novaRoles(dark).content } : theme;
 }

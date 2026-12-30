@@ -8,7 +8,7 @@ type TimelineRendererProps = RendererProps<'timeline'>;
 // On-screen rendering = export rendering. See GanttRenderer for the rationale.
 
 export default function TimelineRenderer({ ir, dark = false, look, accent, highlight, handleRef }: TimelineRendererProps) {
-  const theme = getDiagramTheme(dark);
+  const theme = getDiagramTheme(dark, look);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const svg = useMemo(() => buildTimelineSvg(ir, { dark, look, accent, highlight }), [ir, dark, look, accent, highlight]);
