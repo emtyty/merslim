@@ -29,6 +29,7 @@ import {
   stateToSvg,
 } from './svgBuilders';
 import { buildXYChartSvg, xyChartLabels } from './xyChart';
+import { buildStageTimelineSvg } from './stageTimeline';
 import type { DiagramIR, DiagramType, FlowchartIR, ParseWarning } from './types';
 
 export { classToSvg, cycleToSvg, erToSvg, mindmapToSvg, sequenceToSvg, stateToSvg };
@@ -80,6 +81,8 @@ export function svgFromIR(ir: DiagramIR, options: SvgOptions = {}): string {
       return buildQuadrantSvg(ir, options);
     case 'xychart':
       return buildXYChartSvg(ir, options);
+    case 'stagetimeline':
+      return buildStageTimelineSvg(ir, options);
     case 'journey':
       return buildJourneySvg(ir, options);
     case 'architecture':

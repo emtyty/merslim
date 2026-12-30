@@ -22,6 +22,7 @@ import {
 } from './asciiBuilders';
 import { parseToIR } from './parser';
 import { buildXYChartAscii } from './xyChart';
+import { buildStageTimelineAscii } from './stageTimeline';
 import type {
   ArchitectureIR,
   C4IR,
@@ -72,6 +73,8 @@ export function asciiFromIR(ir: DiagramIR): string | null {
       return buildQuadrantAscii(ir as QuadrantChartIR);
     case 'xychart':
       return buildXYChartAscii(ir as XYChartIR);
+    case 'stagetimeline':
+      return buildStageTimelineAscii(ir);
     case 'gitgraph':
       return buildGitGraphAscii(ir as GitGraphIR);
     case 'architecture':

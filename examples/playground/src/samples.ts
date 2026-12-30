@@ -145,6 +145,44 @@ export const SAMPLES: Record<string, { label: string; source: string }> = {
   bar "Stores" [55, 51, 49, 52, 47, 44]
   line "Target" [50, 52, 55, 58, 62, 66]`,
   },
+  trendline: {
+    label: 'Trend + markers',
+    source: `xychart-beta
+  title "Errors per day"
+  x-axis ["24 Dec", "25 Dec", "26 Dec", "27 Dec", "28 Dec", "29 Dec", "30 Dec"]
+  y-axis "errors"
+  line [20, 24, null, 30, 25, 120 "120", 60]
+  marker "29 Dec" "Release 2.4"
+  marker "30 Dec" "Hotfix 2.4.1"`,
+  },
+  barnotes: {
+    label: 'Bar + not measured',
+    source: `xychart-beta horizontal
+  title "Change in errors since last week"
+  x-axis [Checkout, Search, "Image upload"]
+  y-axis "%"
+  bar [-80 "-80", -35 "-35, rising for 2 days", null "no data, checking"]`,
+  },
+  stackedbar: {
+    label: 'Stacked bar',
+    source: `xychart-beta stacked
+  title "Alerts: real vs noise"
+  x-axis ["27 Dec", "28 Dec", "29 Dec", "30 Dec"]
+  y-axis "errors"
+  bar "Real" [30, 25, 120, 60]
+  bar "Noise" [200, 220, 180, 150]
+  marker "29 Dec" "Release 2.4"`,
+  },
+  stagetimeline: {
+    label: 'Stage timeline',
+    source: `stageTimeline
+  title "Time from first alert to each stage"
+  unit minutes
+  stages [Triage, "Human response", Ticket, Merge]
+  row channel-a [2, 25, 60, 480]
+  row channel-b [3, 90, 270, null]
+  row channel-c [1, 4, 45, 1440 "1 day"]`,
+  },
   journey: {
     label: 'Journey',
     source: `journey

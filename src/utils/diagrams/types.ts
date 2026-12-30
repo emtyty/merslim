@@ -211,16 +211,46 @@ export interface XYChartSeries {
   values: (number | null)[];
   /** Text next to single values, by index. */
   labels?: (string | undefined)[];
+  /** Indexes of values given as `null`: listed below the chart as not measured. */
+  unmeasured?: number[];
+}
+/** A line across the plot at one place on the x axis, such as a release. */
+export interface XYChartMarker {
+  /** An x-axis category, or a number on an axis with a range. */
+  at: string;
+  label: string;
 }
 export interface XYChartIR {
   type: 'xychart';
   title?: string;
+  /** Bars of all series on top of each other instead of side by side. */
+  stacked?: boolean;
+  markers?: XYChartMarker[];
   /** Bars run sideways, with the x axis on the left. */
   horizontal?: boolean;
   xAxis: XYChartAxis;
   /** Without a range, it is fitted to the values. */
   yAxis: Omit<XYChartAxis, 'categories'>;
   series: XYChartSeries[];
+}
+
+/** How long each row took to reach each stage, on a log scale. */
+export interface StageTimelineIR {
+  type: 'stagetimeline';
+  title?: string;
+  /** What the values count, such as `minutes`. */
+  unit?: string;
+  stages: string[];
+  rows: StageTimelineRow[];
+}
+export interface StageTimelineRow {
+  name: string;
+  /** One per stage, each from the start and not from the stage before. Null is a gap. */
+  values: (number | null)[];
+  /** Text next to single values, by index. */
+  labels?: (string | undefined)[];
+  /** Indexes of values given as `null`: listed below the chart as not measured. */
+  unmeasured?: number[];
 }
 
 export interface JourneyTask {
@@ -560,6 +590,7 @@ export type DiagramIR =
   | PieChartIR
   | QuadrantChartIR
   | XYChartIR
+  | StageTimelineIR
   | JourneyIR
   | SequenceIR
   | ClassDiagramIR

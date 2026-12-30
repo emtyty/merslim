@@ -73,6 +73,8 @@ function itemsOf(ir: Exclude<DiagramIR, XYChartIR>): Item[] {
       return ['main', ...ir.ops.flatMap((op) => (op.kind === 'branch' || op.kind === 'checkout' ? [op.name] : []))]
         .filter((name, i, all) => all.indexOf(name) === i)
         .map((name) => ({ key: name, names: [name] }));
+    case 'stagetimeline':
+      return [...ir.rows.map((r) => ({ key: r, names: [r.name] })), ...sections(ir.stages)];
     case 'pie':
       return ir.slices.map((s) => ({ key: s, names: [s.label] }));
   }

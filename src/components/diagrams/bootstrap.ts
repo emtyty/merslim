@@ -44,6 +44,11 @@ export function bootstrapDiagramRenderers(): void {
   });
 
   register({
+    type: 'stagetimeline',
+    loader: () => import('./StageTimelineRenderer'),
+  });
+
+  register({
     type: 'journey',
     loader: () => import('./JourneyRenderer'),
   });

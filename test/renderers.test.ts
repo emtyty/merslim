@@ -18,6 +18,7 @@ const RENDERER_MODULES = [
   () => import('../src/components/diagrams/QuadrantRenderer'),
   () => import('../src/components/diagrams/XYChartRenderer'),
   () => import('../src/components/diagrams/CycleRenderer'),
+  () => import('../src/components/diagrams/StageTimelineRenderer'),
   () => import('../src/components/diagrams/JourneyRenderer'),
   () => import('../src/components/diagrams/SequenceRenderer'),
   () => import('../src/components/diagrams/ClassRenderer'),
@@ -42,7 +43,7 @@ describe('renderer modules', () => {
 });
 
 describe('bootstrap', () => {
-  it('idempotent bootstrapDiagramRenderers registers all 16 types', async () => {
+  it('idempotent bootstrapDiagramRenderers registers all 17 types', async () => {
     const { bootstrapDiagramRenderers } = await import(
       '../src/components/diagrams/bootstrap'
     );
@@ -55,7 +56,7 @@ describe('bootstrap', () => {
     for (const t of [
       'flowchart', 'er', 'pie', 'quadrant', 'journey', 'sequence',
       'class', 'state', 'gantt', 'timeline', 'mindmap', 'architecture',
-      'c4', 'gitgraph', 'xychart', 'cycle',
+      'c4', 'gitgraph', 'xychart', 'cycle', 'stagetimeline',
     ] as const) {
       expect(hasRenderer(t)).toBe(true);
     }
@@ -74,6 +75,7 @@ describe('top-level package exports', () => {
       'PieRenderer',
       'QuadrantRenderer',
       'XYChartRenderer',
+      'StageTimelineRenderer',
       'JourneyRenderer',
       'SequenceRenderer',
       'ClassRenderer',
