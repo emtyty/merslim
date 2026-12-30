@@ -156,6 +156,14 @@ describe('skill', () => {
     }
   }, 60_000);
 
+  it.each(['skills/merslim/SKILL.md', 'README.md'])('%s downloads the current version', (file) => {
+    const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
+    const urls = readFileSync(file, 'utf8').match(/https:\S+\.tgz/g)!;
+    const current = `https://github.com/emtyty/merslim/releases/download/v${version}/merslim-${version}.tgz`;
+    expect(new Set(urls)).toEqual(new Set([current]));
+    expect(JSON.parse(readFileSync('.claude-plugin/plugin.json', 'utf8')).version).toBe(version);
+  });
+
   it('lists shapes and links that work', async () => {
     const shapes = text.match(/^Shapes: (.*)$/m)![1].match(/`[^`]+`/g)!.map((s, i) => `n${i}${s.slice(1, -1)}`);
     const links = text.match(/^Links: (.*)$/m)![1].match(/`[^`]+`/g)!.map((s) => `a ${s.slice(1, -1)} b`);

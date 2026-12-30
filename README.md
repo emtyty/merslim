@@ -54,8 +54,12 @@ in flowcharts; subgraphs are not drawn.
 ## Install
 
 ```bash
-npm install merslim
+npm install https://github.com/emtyty/merslim/releases/download/v0.5.0/merslim-0.5.0.tgz
 ```
+
+Releases are published on [GitHub](https://github.com/emtyty/merslim/releases), not on npm:
+the `merslim` package there stops at 0.2.3. You still import it as `merslim`.
+npm 12 and newer also need `--allow-remote=root`.
 
 ## Quick start
 
@@ -147,13 +151,19 @@ rather than draw a diagram without text. Install a font there
 
 ## Command line
 
+Install it once:
+
 ```bash
-npx merslim render diagram.mmd -o diagram.svg   # or .png, or .txt for text
-npx merslim check diagram.mmd                   # report problems, draw nothing
-cat diagram.mmd | npx merslim render - --dark > diagram.svg
+npm install -g --allow-remote=root https://github.com/emtyty/merslim/releases/download/v0.5.0/merslim-0.5.0.tgz
+```
+
+```bash
+merslim render diagram.mmd -o diagram.svg   # or .png, or .txt for text
+merslim check diagram.mmd                   # report problems, draw nothing
+cat diagram.mmd | merslim render - --dark > diagram.svg
 
 # For a slide: brand color, and two critical paths
-npx merslim render diagram.mmd -o slide.svg --look presentation --accent "#0b6e4f" \
+merslim render diagram.mmd -o slide.svg --look presentation --accent "#0b6e4f" \
   --highlight "Order --> Pay --> Ship" --highlight "Order --> Reserve stock --> Ship"
 ```
 
@@ -162,13 +172,17 @@ nothing if there are any. Run `merslim --help` for all options and exit codes.
 
 ## Use it from Claude Code
 
-The package ships a [skill](./skills/merslim/SKILL.md) that teaches Claude to
-draw with the command above, read the warnings and correct its own source.
-Copy it into your project (or into `~/.claude/skills/` for all projects):
+This repo is also a Claude Code plugin. Its [skill](./skills/merslim/SKILL.md)
+teaches Claude to draw with the command above, read the warnings and correct its
+own source. Run these in Claude Code:
 
-```bash
-mkdir -p .claude/skills && cp -r node_modules/merslim/skills/merslim .claude/skills/
 ```
+/plugin marketplace add emtyty/merslim
+/plugin install merslim@merslim
+```
+
+Then ask for a diagram. Nothing else to install: the skill runs merslim from its
+GitHub release, which needs Node.js 20 or newer.
 
 ## ASCII output
 
