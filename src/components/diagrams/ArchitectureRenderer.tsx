@@ -6,7 +6,7 @@ import { buildArchitectureSvg, svgStringToElement } from '../../utils/diagrams/s
 type ArchitectureRendererProps = RendererProps<'architecture'>;
 
 export default function ArchitectureRenderer({ ir, dark = false, look, accent, highlight, handleRef }: ArchitectureRendererProps) {
-  const theme = getDiagramTheme(dark);
+  const theme = getDiagramTheme(dark, look);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const svg = useMemo(() => buildArchitectureSvg(ir, { dark, look, accent, highlight }), [ir, dark, look, accent, highlight]);

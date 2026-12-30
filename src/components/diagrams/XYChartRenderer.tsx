@@ -7,7 +7,7 @@ import { buildXYChartSvg } from '../../utils/diagrams/xyChart';
 type XYChartRendererProps = RendererProps<'xychart'>;
 
 export default function XYChartRenderer({ ir, dark = false, look, accent, highlight, handleRef }: XYChartRendererProps) {
-  const theme = getDiagramTheme(dark);
+  const theme = getDiagramTheme(dark, look);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const svg = useMemo(() => buildXYChartSvg(ir, { dark, look, accent, highlight }), [ir, dark, look, accent, highlight]);

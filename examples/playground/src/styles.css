@@ -81,6 +81,11 @@ nav {
   font-size: 12px;
   color: var(--text);
 }
+.hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
 .highlight { display: flex; flex-wrap: wrap; gap: 6px; }
 .highlight .accent { width: 100%; gap: 6px; }
 .highlight select { max-width: 60%; }
@@ -179,6 +184,12 @@ footer {
   background: var(--panel);
   padding: 16px;
 }
+
+/* Renderers are 100% wide plus padding; keep them inside the panel. */
+.canvas-inner, .canvas-inner div { box-sizing: border-box; }
+
+.canvas-inner.nova { background: #f0f0f0; }
+html.dark .canvas-inner.nova { background: #0e0e0e; }
 
 .group .toolbar {
   position: absolute;

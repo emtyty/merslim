@@ -6,6 +6,7 @@
 import { displayWidth, padRight, truncate } from './ascii/textWidth';
 import { estimateTextWidth, splitOnBr, wrapText } from './layout/flowchartGeometry';
 import { TECHNICAL_SHADES, applyLook } from './look';
+import { NOVA_SERIES } from './nova';
 import { emphasize, findLabel, highlightList } from './highlight';
 import { soleMaximum } from './presentation';
 import { escXml, palette, svgOpen, tspans, type BuildOptions } from './svgBuilders';
@@ -152,7 +153,7 @@ const PLOT_H = 340;
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
 export function buildXYChartSvg(ir: XYChartIR, options: BuildOptions = {}): string {
-  const { common, brand } = palette(options);
+  const { common, brand, nova } = palette(options);
   const padding = options.padding ?? 24;
   const technical = options.look === 'technical';
   const across = ir.horizontal ?? false;
@@ -239,7 +240,7 @@ export function buildXYChartSvg(ir: XYChartIR, options: BuildOptions = {}): stri
 
   // ── Series
   const paint = (index: number) => {
-    const shades = brand?.series ?? (technical ? TECHNICAL_SHADES : options.look === 'modern' ? MODERN_SERIES : SERIES_COLORS);
+    const shades = brand?.series ?? (technical ? TECHNICAL_SHADES : options.look === 'modern' ? MODERN_SERIES : nova ? NOVA_SERIES : SERIES_COLORS);
     const dash = DASHES[(technical ? index : Math.floor(index / shades.length)) % DASHES.length];
     return { color: shades[index % shades.length], dash: dash && ` stroke-dasharray="${dash}"` };
   };
@@ -281,7 +282,7 @@ export function buildXYChartSvg(ir: XYChartIR, options: BuildOptions = {}): stri
   const showBar = (s: XYChartSeries, i: number, markup: string) =>
     single || (!anyNamed && inNames.length === 0) ? markup : emphasize(markup, isNamed(s) || isChosen(i, s.values.length) ? kept : 'faded');
   const barFill = (s: XYChartSeries, i: number, color: string): string =>
-    brand && single && (wanted ? isChosen(i, s.values.length) : i === peak) ? brand.highlight.fill : color;
+    nova && series.length === 1 && isChosen(i, s.values.length) ? nova.accent : brand && single && (wanted ? isChosen(i, s.values.length) : i === peak) ? brand.highlight.fill : color;
   let barIndex = 0;
   series.forEach((s, index) => {
     if (s.kind !== 'bar') return;

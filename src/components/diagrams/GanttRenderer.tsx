@@ -11,7 +11,7 @@ type GanttRendererProps = RendererProps<'gantt'>;
 // drops the vis-timeline dependency for Gantt diagrams.
 
 export default function GanttRenderer({ ir, dark = false, look, accent, highlight, handleRef }: GanttRendererProps) {
-  const theme = getDiagramTheme(dark);
+  const theme = getDiagramTheme(dark, look);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const svg = useMemo(() => buildGanttSvg(ir, { dark, look, accent, highlight }), [ir, dark, look, accent, highlight]);

@@ -23,7 +23,7 @@ Mermaid is great, but it's heavy, opaque, and not easy to extend. `merslim` re-i
 - A pluggable renderer registry. Diagrams are React components; lazy-loaded by type so you only pay for what you use.
 - A serializer that walks the live DOM, inlines `getComputedStyle()` values onto a clone, and emits a self-contained SVG that opens identically in browsers, Inkscape, and Office.
 - Warnings with line numbers for anything the parser skips, so generated diagrams can be checked and corrected automatically.
-- Five [looks](#looks) (default, modern, hand-drawn sketch, technical, presentation) for every diagram type, with your own [brand color](#brand-color) for slides.
+- Six [looks](#looks) (default, modern, nova, hand-drawn sketch, technical, presentation) for every diagram type, with your own [brand color](#brand-color) for slides.
 - [Highlighting](#highlight) of single items or whole paths, such as the critical ones in a flowchart, while the rest fades.
 - Builders that are plain functions returning SVG strings, easy to fork.
 
@@ -307,7 +307,7 @@ components — `<FlowchartRenderer ir={ir} dark={dark}/>`, `<PieRenderer/>`,
 
 ## Looks
 
-Every diagram type can be drawn in five ways. All of them work with `dark`.
+Every diagram type can be drawn in six ways. All of them work with `dark`.
 
 **`default`**
 
@@ -316,6 +316,10 @@ Every diagram type can be drawn in five ways. All of them work with `dark`.
 **`modern`**
 
 ![The same flowchart in the modern look: pastel fills and strong outlines](https://raw.githubusercontent.com/emtyty/merslim/main/docs/looks/modern.svg)
+
+**`nova`**
+
+![The same flowchart in the nova look: gray layers, with the paid path highlighted in purple](https://raw.githubusercontent.com/emtyty/merslim/main/docs/looks/nova.svg)
 
 **`sketch`**
 
@@ -333,6 +337,7 @@ Every diagram type can be drawn in five ways. All of them work with `dark`.
 |---|---|---|
 | `default` | Soft colors, rounded corners, curved edges | Docs, READMEs, slides |
 | `modern` | Pastel fills, strong outlines in the same hue, bold labels; inspired by [D2](https://d2lang.com/examples/overview/) | Blog posts, product docs |
+| `nova` | Gray layers, thin lines, right-angled edges; purple only for what you [highlight](#highlight), after the [Nova style guide](https://github.com/novapizza/nova-design) | App docs, dark pages, one point to make |
 | `sketch` | Hand-drawn lines and lettering | Drafts, brainstorming |
 | `technical` | Grayscale, square corners, right-angled edges | Specs, papers, black-and-white print |
 | `presentation` | Solid shapes in tints of one brand color, one highlight color | Slides for sales, marketing, finance |
@@ -351,7 +356,8 @@ explicit option wins. Mermaid's `handDrawn` and `classic` are accepted as
 `sketch` and `default`.
 
 `sketch` uses a handwriting font if the viewer has one (Comic Neue, Chalkboard
-or Comic Sans) and a plain one otherwise. No font is embedded.
+or Comic Sans) and a plain one otherwise. `nova` uses Manrope in the same way. No
+font is embedded.
 
 ### Brand color
 

@@ -44,6 +44,7 @@ import type {
 import { layoutFlowchart, routeFlowchartEdges } from './layout/dagreLayout';
 import { TECHNICAL_SHADES, TECHNICAL_TASKS, applyLook, isRightAngled, type DiagramLook } from './look';
 import { emphasize, faded, focusOn, highlightList, resolveHighlight, sectionKey, type Emphasis, type Highlight } from './highlight';
+import { NOVA_SERIES, novaRoles, type NovaRoles } from './nova';
 import { brandFor, brandText, sliceFills, withShadow, type Brand, type Swatch } from './presentation';
 import {
   EDGE_LABEL_FONT_SIZE,
@@ -196,11 +197,14 @@ interface Palette {
   byKind: Record<NodeKind, KindColors>;
   /** Only for the `presentation` look. */
   brand?: Brand;
+  /** Only for the `nova` look. */
+  nova?: NovaRoles;
 }
 
 export function palette({ dark = false, look, accent }: Pick<BuildOptions, 'dark' | 'look' | 'accent'>): Palette {
   const common = dark ? DARK_COMMON : LIGHT_COMMON;
   if (look === 'modern') return { common, byKind: modernKinds(dark) };
+  if (look === 'nova') return novaPalette(dark);
   if (look !== 'presentation') return { common, byKind: dark ? DARK_KIND : LIGHT_KIND };
   const brand = brandFor(accent, dark);
   const solid = ({ fill, text, detail }: Swatch): KindColors => ({ border: fill, headerBg: fill, accent: fill, bodyBg: fill, text, detail });
@@ -225,6 +229,33 @@ export function palette({ dark = false, look, accent }: Pick<BuildOptions, 'dark
       start: third, end: third, user: third, client: third,
       external: solid(brand.neutral),
       decision: solid(brand.highlight),
+    },
+  };
+}
+
+/** Every kind is the same gray card: shape tells them apart. */
+function novaPalette(dark: boolean): Palette {
+  const nova = novaRoles(dark);
+  const card: KindColors = { border: nova.line, headerBg: nova.elevated, accent: nova.line, bodyBg: nova.elevated, text: nova.fg };
+  return {
+    nova,
+    common: {
+      canvasBg: nova.content,
+      edgeColor: nova.fgTertiary,
+      edgeLabel: nova.fgSecondary,
+      edgeLabelBg: nova.toolbar,
+      text: nova.fg,
+      subtle: nova.fgTertiary,
+      border: nova.line,
+      subgraphBg: nova.toolbar,
+      subgraphBorder: nova.lineSubtle,
+      subgraphLabel: nova.fgSecondary,
+      edgeRadius: 8,
+    },
+    byKind: {
+      service: card, database: card, queue: card, storage: card, user: card, client: card, process: card,
+      decision: card, start: card, end: card, icon: card, plain: card,
+      external: { ...card, bodyBg: nova.toolbar, text: nova.fgSecondary },
     },
   };
 }
@@ -336,7 +367,7 @@ export function buildFlowchartSvg(
   }
 
   parts.push('</svg>');
-  return applyLook(parts.join(''), options.look);
+  return applyLook(parts.join(''), options.look, true);
 }
 
 function buildSubgraphFrame(label: string, box: BBox, common: PaletteCommon, style?: StyleIR): string {
@@ -1074,7 +1105,7 @@ export function buildMindmapSvg(
   positions: Map<string, { x: number; y: number; width: number; height: number; depth: number }>,
   options: BuildOptions = {}
 ): string {
-  const { common, brand } = palette(options);
+  const { common, brand, nova } = palette(options);
   const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
   const padding = options.padding ?? 60;
@@ -1117,7 +1148,11 @@ export function buildMindmapSvg(
   };
   collect(ir.root);
 
-  const palettes = brand?.tints.map((t) => ({ bg: t.fill, border: t.fill, text: t.text })) ?? [
+  const palettes = brand?.tints.map((t) => ({ bg: t.fill, border: t.fill, text: t.text })) ?? (nova && [
+    { bg: nova.accent, border: nova.accent, text: nova.onAccent },
+    { bg: nova.elevated, border: nova.lineStrong, text: nova.fg },
+    { bg: nova.toolbar, border: nova.line, text: nova.fgSecondary },
+  ]) ?? [
     dark
       ? { bg: '#e2e8f0', border: '#f8fafc', text: '#0f172a' }
       : { bg: '#1e293b', border: '#0f172a', text: '#f8fafc' },
@@ -1224,7 +1259,7 @@ export function mindmapToSvg(ir: MindmapIR, options: BuildOptions = {}): string 
 // ── Gantt ────────────────────────────────────────────────────────────────
 
 export function buildGanttSvg(ir: GanttDiagramIR, options: BuildOptions = {}): string {
-  const { common, brand } = palette(options);
+  const { common, brand, nova } = palette(options);
   const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
   const padding = options.padding ?? 24;
@@ -1277,6 +1312,14 @@ export function buildGanttSvg(ir: GanttDiagramIR, options: BuildOptions = {}): s
     const used = { default: brand.tints[0], active: brand.highlight, done: brand.tints[2], crit: brand.danger, milestone: brand.highlight };
     for (const [status, s] of Object.entries(used)) colors[status] = { fill: s.fill, stroke: s.fill, text: s.text };
   }
+  if (nova) {
+    // The accent is where the work is now; what is done steps back.
+    colors.default = { fill: nova.elevated, stroke: nova.lineStrong, text: nova.fg };
+    colors.active = { fill: nova.accent, stroke: nova.accent, text: nova.onAccent };
+    colors.done = { fill: nova.toolbarHover, stroke: nova.lineSubtle, text: nova.fgSecondary };
+    colors.crit = { fill: nova.danger.fill, stroke: nova.danger.text, text: nova.danger.text };
+    colors.milestone = { fill: nova.fg, stroke: nova.fg, text: nova.fg };
+  }
 
   const parts: string[] = [];
   parts.push(svgOpen(0, 0, width, height, common.canvasBg, ir.title || 'Gantt chart'));
@@ -1325,7 +1368,7 @@ export function buildGanttSvg(ir: GanttDiagramIR, options: BuildOptions = {}): s
 // ── Timeline ─────────────────────────────────────────────────────────────
 
 export function buildTimelineSvg(ir: TimelineIR, options: BuildOptions = {}): string {
-  const { common, brand } = palette(options);
+  const { common, brand, nova } = palette(options);
   const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
   const padding = options.padding ?? 24;
@@ -1357,7 +1400,7 @@ export function buildTimelineSvg(ir: TimelineIR, options: BuildOptions = {}): st
   for (const r of rows) height += r.type === 'section' ? sectionHeaderH : eventH;
   height += 20;
 
-  const sectionColors = brand?.series ?? ['#3b82f6', '#10b981', '#f59e0b', '#f43f5e', '#8b5cf6', '#06b6d4'];
+  const sectionColors = brand?.series ?? (nova && NOVA_SERIES) ?? ['#3b82f6', '#10b981', '#f59e0b', '#f43f5e', '#8b5cf6', '#06b6d4'];
 
   const parts: string[] = [];
   parts.push(svgOpen(0, 0, width, height, common.canvasBg, ir.title || 'Timeline'));
@@ -1383,7 +1426,7 @@ export function buildTimelineSvg(ir: TimelineIR, options: BuildOptions = {}): st
       parts.push(`<text x="${lineX - 12}" y="${cy + eventH / 2 + 4}" text-anchor="end" font-size="11" font-weight="600" fill="${common.text}">${escXml(e.period)}</text>`);
       // Event card
       const cardFill = brand?.soft.fill ?? (dark ? 'rgba(30,41,59,0.6)' : '#f8fafc');
-      const card = `<rect x="${eventBoxX}" y="${cy + 4}" width="${eventBoxW}" height="${eventH - 12}" rx="8" fill="${cardFill}" stroke="${brand ? cardFill : color}" stroke-width="1"/>`;
+      const card = `<rect x="${eventBoxX}" y="${cy + 4}" width="${eventBoxW}" height="${eventH - 12}" rx="8" fill="${cardFill}" stroke="${brand ? cardFill : nova ? common.border : color}" stroke-width="1"/>`;
       parts.push(brand ? withShadow(card, dark) : card);
       const lines = wrapText(e.text, 60);
       for (let i = 0; i < Math.min(lines.length, 3); i++) {
@@ -1444,7 +1487,7 @@ export function buildPieSvg(ir: PieChartIR, options: BuildOptions = {}): string 
   const step = (slice: PieChartIR['slices'][number], first: number) => {
     if (!brand && !focus.keeps(slice)) parts.push(faded(parts.splice(first).join('')));
   };
-  const shades = brand ? sliceFills(ir.slices.map((s) => s.value), brand, options.dark ?? false, chosen) : technical ? TECHNICAL_SHADES : options.look === 'modern' ? MODERN_PIE : PIE_PALETTE;
+  const shades = brand ? sliceFills(ir.slices.map((s) => s.value), brand, options.dark ?? false, chosen) : technical ? TECHNICAL_SHADES : options.look === 'modern' ? MODERN_PIE : options.look === 'nova' ? NOVA_SERIES : PIE_PALETTE;
   // A light gray slice would look faded itself.
   const fillOf = (i: number) => (technical && chosen?.includes(i) ? (options.dark ? '#e5e5e5' : '#404040') : shades[i % shades.length]);
   let startAngle = -Math.PI / 2;
@@ -1499,7 +1542,7 @@ export function buildPieSvg(ir: PieChartIR, options: BuildOptions = {}): string 
 // ── Quadrant chart ───────────────────────────────────────────────────────
 
 export function buildQuadrantSvg(ir: QuadrantChartIR, options: BuildOptions = {}): string {
-  const { common, brand } = palette(options);
+  const { common, brand, nova } = palette(options);
   const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
   const padding = options.padding ?? 60;
@@ -1521,6 +1564,8 @@ export function buildQuadrantSvg(ir: QuadrantChartIR, options: BuildOptions = {}
   // The top right is where things should be, so it is the strongest.
   const tints = brand
     ? { q1: brand.tints[3].fill, q2: `${brand.tints[3].fill}80`, q3: brand.soft.fill, q4: `${brand.tints[3].fill}80` }
+    : nova
+    ? { q1: nova.elevated, q2: nova.toolbar, q3: nova.content, q4: nova.toolbar }
     : dark
     ? { q1: 'rgba(16,185,129,0.18)', q2: 'rgba(245,158,11,0.18)', q3: 'rgba(244,63,94,0.18)', q4: 'rgba(59,130,246,0.18)' }
     : { q1: '#10b98120', q2: '#f59e0b20', q3: '#ef444420', q4: '#3b82f620' };
@@ -1561,7 +1606,7 @@ export function buildQuadrantSvg(ir: QuadrantChartIR, options: BuildOptions = {}
   for (const p of ir.points) {
     const px = x0 + p.x * chartW;
     const py = y0 + (1 - p.y) * chartH; // y is inverted (1 = top)
-    const dot = `<circle cx="${px}" cy="${py}" r="6" fill="${brand?.ink ?? '#3b82f6'}" stroke="${common.canvasBg}" stroke-width="2"/>`;
+    const dot = `<circle cx="${px}" cy="${py}" r="6" fill="${brand?.ink ?? nova?.fg ?? '#3b82f6'}" stroke="${common.canvasBg}" stroke-width="2"/>`;
     const label = `<text x="${px}" y="${py - 12}" text-anchor="middle" font-size="11" font-weight="500" fill="${common.text}">${escXml(p.label)}</text>`;
     parts.push(focus.show(dot + label, p));
   }
@@ -1573,7 +1618,7 @@ export function buildQuadrantSvg(ir: QuadrantChartIR, options: BuildOptions = {}
 // ── Journey ──────────────────────────────────────────────────────────────
 
 export function buildJourneySvg(ir: JourneyIR, options: BuildOptions = {}): string {
-  const { common, brand } = palette(options);
+  const { common, brand, nova } = palette(options);
   const focus = focusOn(ir, options);
   const padding = options.padding ?? 40;
   const titleH = ir.title ? 32 : 0;
@@ -1592,7 +1637,7 @@ export function buildJourneySvg(ir: JourneyIR, options: BuildOptions = {}): stri
   const width = padding * 2 + labelW + chartW;
   const height = totalH;
 
-  const sectionColors = brand?.series ?? ['#3b82f6', '#10b981', '#f59e0b', '#f43f5e', '#8b5cf6', '#06b6d4'];
+  const sectionColors = brand?.series ?? (nova && NOVA_SERIES) ?? ['#3b82f6', '#10b981', '#f59e0b', '#f43f5e', '#8b5cf6', '#06b6d4'];
 
   const parts: string[] = [];
   parts.push(svgOpen(0, 0, width, height, common.canvasBg, ir.title || 'User journey'));
@@ -1611,7 +1656,7 @@ export function buildJourneySvg(ir: JourneyIR, options: BuildOptions = {}): stri
   let cy = padding + titleH + SECTION_HEADER_H;
   ir.sections.forEach((section, idx) => {
     const color = sectionColors[idx % sectionColors.length];
-    parts.push(`<rect x="${padding}" y="${cy - SECTION_HEADER_H + 4}" width="${labelW + chartW}" height="${SECTION_HEADER_H - 4}" fill="${color}20" rx="6"/>`);
+    parts.push(`<rect x="${padding}" y="${cy - SECTION_HEADER_H + 4}" width="${labelW + chartW}" height="${SECTION_HEADER_H - 4}" fill="${nova?.toolbar ?? `${color}20`}" rx="6"/>`);
     parts.push(`<text x="${padding + 10}" y="${cy - 12}" font-size="12" font-weight="600" fill="${common.text}">${escXml(section.title)}</text>`);
 
     section.tasks.forEach((task) => {
@@ -1670,7 +1715,7 @@ function archTint(icon: string | undefined, dark: boolean): { fill: string; bord
 }
 
 export function buildArchitectureSvg(ir: ArchitectureIR, options: BuildOptions = {}): string {
-  const { common, brand } = palette(options);
+  const { common, brand, nova } = palette(options);
   const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
   const padding = options.padding ?? 40;
@@ -1717,7 +1762,7 @@ export function buildArchitectureSvg(ir: ArchitectureIR, options: BuildOptions =
     const n = ir.nodes.find((node) => node.id === id)!;
     const b = abs.get(id);
     if (!b) continue;
-    const tint = brand ? { fill: common.subgraphBg, border: common.subgraphBorder } : archTint(n.icon, dark);
+    const tint = brand || nova ? { fill: common.subgraphBg, border: common.subgraphBorder } : archTint(n.icon, dark);
     parts.push(
       `<rect x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}" rx="12" fill="${tint.fill}" stroke="${tint.border}" stroke-width="1.5" stroke-dasharray="6 4"/>`
     );
@@ -1750,11 +1795,11 @@ export function buildArchitectureSvg(ir: ArchitectureIR, options: BuildOptions =
     const first = parts.length;
     const solid = brand?.tints[0];
     const tint = solid ? { fill: solid.fill, border: solid.fill } : archTint(n.icon, dark);
-    const badge = brand?.tints[3] ?? { fill: tint.border, text: '#ffffff' };
+    const badge = brand?.tints[3] ?? (nova && { fill: dark ? nova.elevatedHover : nova.toolbarHover, text: nova.fgSecondary }) ?? { fill: tint.border, text: '#ffffff' };
     const card = `<rect x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}" rx="10" fill="${tint.fill}" stroke="${tint.border}" stroke-width="1.5"/>`;
     parts.push(brand ? withShadow(card, dark) : card);
     // Icon placeholder badge (top-center)
-    parts.push(`<circle cx="${b.x + b.width / 2}" cy="${b.y + 22}" r="14" fill="${badge.fill}" opacity="${brand ? 1 : 0.85}"/>`);
+    parts.push(`<circle cx="${b.x + b.width / 2}" cy="${b.y + 22}" r="14" fill="${badge.fill}" opacity="${brand || nova ? 1 : 0.85}"/>`);
     if (n.icon) {
       const short = n.icon.split(':').pop()!.slice(0, 3).toUpperCase();
       parts.push(`<text x="${b.x + b.width / 2}" y="${b.y + 26}" text-anchor="middle" font-size="9" font-weight="700" fill="${badge.text}">${escXml(short)}</text>`);
@@ -1811,6 +1856,12 @@ function c4StyleFor(kind: C4ElementKind, dark: boolean, brand?: Brand, look?: Di
     const c = kind.startsWith('person') ? kinds.user : kind.startsWith('system') ? kinds.client : kind.startsWith('container') ? kinds.storage : kinds.service;
     const [border, fill, text] = !isExternal ? [c.border, c.bodyBg, c.text] : dark ? ['#8f8da6', '#2c2b3a', '#e4e3ee'] : ['#8f8da6', '#f1f0f6', '#3f3d55'];
     return { fill, border, text, badge: fill, badgeText: text, shape, dashed: shape === 'boundary' || shape === 'node' };
+  }
+
+  if (look === 'nova') {
+    const { common, byKind } = palette({ dark, look });
+    const c = isExternal ? byKind.external : byKind.service;
+    return { fill: c.bodyBg, border: common.border, text: c.text, badge: c.bodyBg, badgeText: c.text, shape, dashed: shape === 'boundary' || shape === 'node' };
   }
 
   return {
@@ -1899,7 +1950,7 @@ export function buildC4Svg(ir: C4IR, options: BuildOptions = {}): string {
     if (!p || !b) continue;
     const style = c4StyleFor(b.kind, dark);
     parts.push(
-      `<rect x="${p.x}" y="${p.y}" width="${p.width}" height="${p.height}" rx="8" fill="none" stroke="${brand ? common.subgraphBorder : dark ? '#64748b' : style.border}" stroke-width="1.5" stroke-dasharray="8 4"/>` +
+      `<rect x="${p.x}" y="${p.y}" width="${p.width}" height="${p.height}" rx="8" fill="none" stroke="${brand ? common.subgraphBorder : options.look === 'nova' ? common.border : dark ? '#64748b' : style.border}" stroke-width="1.5" stroke-dasharray="8 4"/>` +
         `<text x="${p.x + 12}" y="${p.y + 22}" font-size="12" font-weight="700" fill="${common.text}">${escXml(b.label)}<tspan font-size="10" font-weight="400" font-style="italic" fill="${common.subtle}"> [${escXml(c4BadgeLabel(b.kind))}]</tspan></text>`,
     );
   }
@@ -1930,8 +1981,8 @@ function buildC4Element(el: C4Element, p: { x: number; y: number; width: number;
       `<rect x="${p.x}" y="${p.y + headR + 8}" width="${p.width}" height="${p.height - headR - 8}" rx="10" fill="${style.fill}" stroke="${style.border}" stroke-width="1.5"/>`
     );
     const head = `<circle cx="${cx}" cy="${p.y + headR + 4}" r="${headR}" fill="${style.fill}" stroke="${style.border}" stroke-width="1.5"/>`;
-    // Strong outlines would run through the text, so there it goes behind.
-    if (look === 'modern') parts.unshift(head);
+    // Clear outlines would run through the text, so there it goes behind.
+    if (look === 'modern' || look === 'nova') parts.unshift(head);
     else parts.push(head);
   } else if (style.shape === 'cylinder') {
     const ry = 8;
@@ -1978,7 +2029,7 @@ interface GitCommit {
 }
 
 export function buildGitGraphSvg(ir: GitGraphIR, options: BuildOptions = {}): string {
-  const { common, brand } = palette(options);
+  const { common, brand, nova } = palette(options);
   const focus = focusOn(ir, options);
   const dark = options.dark ?? false;
   const padding = options.padding ?? 40;
@@ -2053,7 +2104,7 @@ export function buildGitGraphSvg(ir: GitGraphIR, options: BuildOptions = {}): st
   const width = padding * 2 + 90 + branchOrder.length * BRANCH_GAP + 200;
   const height = padding * 2 + titleH + 60 + commits.length * COMMIT_GAP;
 
-  const branchColors = brand?.series ?? ['#3b82f6', '#10b981', '#f59e0b', '#f43f5e', '#8b5cf6', '#06b6d4', '#ec4899'];
+  const branchColors = brand?.series ?? (nova && NOVA_SERIES) ?? ['#3b82f6', '#10b981', '#f59e0b', '#f43f5e', '#8b5cf6', '#06b6d4', '#ec4899'];
   const branchColor = (b: string) => branchColors[(branchIdx.get(b) ?? 0) % branchColors.length];
 
   const parts: string[] = [];
@@ -2115,7 +2166,7 @@ export function buildGitGraphSvg(ir: GitGraphIR, options: BuildOptions = {}): st
     parts.push(`<text x="${labelX}" y="${cp.y + 4}" font-family='${MONO_FAMILY}' font-size="11" fill="${common.text}">${escXml(c.id)}</text>`);
     if (c.tag) {
       const tagX = labelX + c.id.length * 7 + 12;
-      parts.push(`<rect x="${tagX}" y="${cp.y - 8}" width="${c.tag.length * 6.5 + 12}" height="16" rx="3" fill="${color}" opacity="${brand ? 1 : 0.85}"/>`);
+      parts.push(`<rect x="${tagX}" y="${cp.y - 8}" width="${c.tag.length * 6.5 + 12}" height="16" rx="3" fill="${color}" opacity="${brand || nova ? 1 : 0.85}"/>`);
       parts.push(`<text x="${tagX + 6}" y="${cp.y + 4}" font-size="10" font-weight="700" fill="${brand ? brandText(color) : '#ffffff'}">${escXml(c.tag)}</text>`);
     }
     parts.push(focus.show(parts.splice(first).join(''), c.branch));

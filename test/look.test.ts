@@ -3,7 +3,8 @@ import { highlightLabels, renderDiagram } from '../src/utils/diagrams/convenienc
 import { layoutFlowchart } from '../src/utils/diagrams/layout/dagreLayout';
 import { flowchartNodeSize } from '../src/utils/diagrams/layout/flowchartGeometry';
 import { parseFlowchart, parseToIR } from '../src/utils/diagrams/parser';
-import { DIAGRAM_LOOKS } from '../src/utils/diagrams/look';
+import { DIAGRAM_LOOKS, contrast, parseColor } from '../src/utils/diagrams/look';
+import { NOVA_SERIES, novaRoles } from '../src/utils/diagrams/nova';
 import { DEFAULT_ACCENT, brandFor, sliceFills } from '../src/utils/diagrams/presentation';
 import type { DiagramLook } from '../src/utils/diagrams/types';
 import { COMPAT_CORPUS } from './compatCorpus';
@@ -17,7 +18,7 @@ async function draw(source: string, look?: DiagramLook, dark = false): Promise<s
 const parse = (svg: string) => new DOMParser().parseFromString(svg, 'image/svg+xml');
 const texts = (svg: string) => [...parse(svg).querySelectorAll('text')].map((t) => t.textContent);
 
-describe.each(['modern', 'sketch', 'technical', 'presentation'] as const)('%s look', (look) => {
+describe.each(['modern', 'nova', 'sketch', 'technical', 'presentation'] as const)('%s look', (look) => {
   it.each(COMPAT_CORPUS.map((e) => [e.name, e.source]))('draws the same content: %s', async (_name, source) => {
     for (const dark of [false, true]) {
       const svg = await draw(source, look, dark);
@@ -29,6 +30,55 @@ describe.each(['modern', 'sketch', 'technical', 'presentation'] as const)('%s lo
       else expect(texts(svg)).toEqual(texts(plain));
       const arrows = (s: string) => s.match(/marker-end/g)?.length;
       expect(arrows(svg)).toBe(arrows(plain));
+    }
+  });
+});
+
+describe('nova look', () => {
+  const PURPLE = /#7440d5|#956cf8/;
+  const nova = async (source: string, highlight?: string, dark = false) => {
+    const r = await renderDiagram(source, { look: 'nova', highlight, dark });
+    if (!r.ok) throw new Error(r.error);
+    return r.output;
+  };
+  const flow = 'flowchart LR\nA[One] --> B{Two}\nB --> C[(Three)]\nB --> D((Four))';
+
+  it('keeps the accent for what is highlighted', async () => {
+    for (const dark of [false, true]) {
+      expect(await nova(flow, undefined, dark)).not.toMatch(PURPLE);
+      expect(await nova(flow, 'One', dark)).toMatch(PURPLE);
+      expect(await nova(flow, 'One --> Two', dark)).toMatch(PURPLE);
+    }
+  });
+
+  it('leaves no color of the other looks behind', async () => {
+    const roles = [false, true].flatMap((dark) => Object.values(novaRoles(dark)).flatMap((r) => (typeof r === 'string' ? [r] : [r.fill, r.text])));
+    for (const { source } of COMPAT_CORPUS) {
+      if (/style|classDef|fill:|:::/.test(source)) continue; // colors of the author
+      for (const dark of [false, true]) {
+        for (const [, c] of (await nova(source, undefined, dark)).matchAll(/(?:fill|stroke)="(#[^"]*|rgba[^"]*)"/g)) expect([...roles, ...NOVA_SERIES]).toContain(c);
+      }
+    }
+  });
+
+  it('leaves colors of the author alone', async () => {
+    // Also those that a builder uses for something else.
+    const svg = await nova(`${flow}\nstyle A fill:#dbeafe,stroke:#3b82f6\nstyle C fill:#1e293b`);
+    expect(svg).toMatch(/<rect [^>]*fill="#dbeafe" stroke="#3b82f6"/);
+    expect(svg).toMatch(/<path [^>]*fill="#1e293b"/);
+  });
+
+  it('marks a chosen bar and point with the accent', async () => {
+    const bars = async (highlight?: string) => (await nova('xychart-beta\nx-axis [a, b]\nbar [1, 2]', highlight)).split('fill="#7440d5"').length - 1;
+    expect([await bars(), await bars('b')]).toEqual([0, 1]);
+    const point = 'quadrantChart\nP: [0.2, 0.3]\nQ: [0.7, 0.8]';
+    expect((await nova(point, 'Q')).match(/<circle [^>]*fill="#7440d5"/g)).toHaveLength(1);
+  });
+
+  it('gives series white text and a clear line on both canvases', () => {
+    for (const c of NOVA_SERIES.map((s) => parseColor(s)!)) {
+      expect(contrast(c, parseColor('#ffffff')!)).toBeGreaterThan(4.5);
+      for (const dark of [false, true]) expect(contrast(c, parseColor(novaRoles(dark).content)!)).toBeGreaterThan(3);
     }
   });
 });

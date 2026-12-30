@@ -20,7 +20,7 @@ import { SAMPLES, type SampleKey } from './samples';
 bootstrapDiagramRenderers();
 
 /** Types whose lines a highlighted path can follow. */
-const WITH_PATHS = ['flowchart', 'state', 'class', 'er', 'architecture', 'c4'];
+const WITH_PATHS = ['flowchart', 'state', 'class', 'er', 'architecture', 'c4', 'cycle'];
 
 export default function App() {
   const [active, setActive] = useState<SampleKey>('flowchart');
@@ -114,6 +114,10 @@ export default function App() {
           </label>
         )}
 
+        {look === 'nova' && labels.length > 0 && highlight.length === 0 && (
+          <p className="hint">Nova marks what you highlight in purple. Pick something below.</p>
+        )}
+
         {labels.length > 0 && (
           <div className="highlight">
             <label className="accent">
@@ -170,7 +174,7 @@ export default function App() {
       </aside>
 
       <main className="canvas">
-        <div className="canvas-inner group">
+        <div className={`canvas-inner group ${look === 'nova' ? 'nova' : ''}`}>
           <DiagramRenderer
             key={`${active}-${dark}`}
             source={source}
