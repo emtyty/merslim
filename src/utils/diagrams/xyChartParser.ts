@@ -115,7 +115,7 @@ export function parseXYChart(source: string, warn: Warn = noWarn): XYChartIR {
         if (/^\s*\{/.test(body)) while (i < lines.length - 1 && !lines[i].includes('}')) i++;
         break;
       } else if (word === 'marker') {
-        const marker = readMarker(body.replace(/[\s;]+$/, ''));
+        const marker = readMarker(trimStatement(body));
         if (!marker) {
           warn(i, `A marker needs a place on the x-axis and a label, such as: marker "Feb" "Release 1.2". Skipped: ${quoteSource(text)}`);
           break;
@@ -161,9 +161,21 @@ export function parseXYChart(source: string, warn: Warn = noWarn): XYChartIR {
 }
 
 function readMarker(text: string): XYChartMarker | null {
-  const m = text.match(/^\s*("[^"]*"|[^"]+?)\s+("[^"]*")$/) ?? text.match(/^\s*("[^"]*"|[^\s"]+)\s+([^"]+)$/);
-  const [at, label] = [cleanText(m?.[1] ?? ''), cleanText(m?.[2] ?? '')];
-  return at && label ? { at, label } : null;
+  // Split by hand: a pattern for this gets very slow on long runs of spaces.
+  const all = text.trim();
+  let split: number;
+  if (all.length > 1 && all.endsWith('"')) split = all.lastIndexOf('"', all.length - 2);
+  else split = all.startsWith('"') ? all.indexOf('"', 1) + 1 : all.search(/\s/);
+  if (split < 1 || !/\s/.test(all[split - 1] + (all[split] ?? ''))) return null;
+  const [at, label] = [cleanText(all.slice(0, split)), cleanText(all.slice(split))];
+  return at && label && !`${at}${label}`.includes('"') ? { at, label } : null;
+}
+
+/** Without spaces and semicolons at the end. */
+export function trimStatement(text: string): string {
+  let end = text.length;
+  while (end > 0 && /[\s;]/.test(text[end - 1])) end--;
+  return text.slice(0, end);
 }
 
 /** Where a marker goes: the index of its category, or its number on an axis

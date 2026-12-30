@@ -85,6 +85,29 @@ describe('markers', () => {
     expect(messages[1]).toMatch(/^5: A marker needs a place/);
   });
 
+  it.each([
+    ['"b c" "R 1"', 'b c', 'R 1'],
+    ['b c "R 1";', 'b c', 'R 1'],
+    ['b R 1', 'b', 'R 1'],
+    ['"b c" R 1', 'b c', 'R 1'],
+  ])('reads %j', async (text, at, label) => {
+    const r = await parseToIR(`xychart-beta\nline [1]\nmarker ${text}`);
+    expect(r.ok && (r.ir as XYChartIR).markers).toEqual([{ at, label }]);
+  });
+
+  it.each(['"a"', 'a', '"a""b"', 'a "b" "c"', 'a b"c', '"', '"a'])('skips %j', async (text) => {
+    const r = await parseToIR(`xychart-beta\nline [1]\nmarker ${text}`);
+    expect(r.ok && (r.ir as XYChartIR).markers).toBeUndefined();
+  });
+
+  it('are read quickly, whatever the spaces', async () => {
+    const gap = ' '.repeat(50_000);
+    const started = performance.now();
+    await parseToIR(`xychart-beta\nline [1]\nmarker a${gap}b"\nmarker a${gap}"b\nmarker ${gap}x${gap};x`);
+    await parseToIR(`stageTimeline\nstages [A]\nrow a${gap}b [1]${gap}x`);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
   it('keep crowded labels apart', async () => {
     const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'];
     const { doc } = await draw(`xychart-beta\nx-axis [${names}]\nline [${names.map((_, i) => i)}]\n${names.map((n) => `marker ${n} "Release with a long name"`).join('\n')}`);

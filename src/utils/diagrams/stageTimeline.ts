@@ -19,7 +19,7 @@ import { noWarn, warnUnknown, type Warn } from './parserShared';
 import { escXml, palette, svgOpen, tspans, type BuildOptions } from './svgBuilders';
 import type { StageTimelineIR, StageTimelineRow } from './types';
 import { formatNumber, oneLine, seriesColors, unmeasuredNote } from './xyChart';
-import { cleanText, indexOutside, readValues, takeList } from './xyChartParser';
+import { cleanText, indexOutside, readValues, takeList, trimStatement } from './xyChartParser';
 
 // ── Parser ───────────────────────────────────────────────────────────────
 
@@ -30,7 +30,7 @@ export function parseStageTimeline(source: string, warn: Warn = noWarn): StageTi
 
   source.split('\n').forEach((raw, i) => {
     const comment = indexOutside(raw, '%%');
-    const text = (comment === -1 ? raw : raw.slice(0, comment)).replace(/[\s;]+$/, '').trimStart();
+    const text = trimStatement(comment === -1 ? raw : raw.slice(0, comment)).trimStart();
     if (!text || /^stage-?timeline$/i.test(text)) return;
     const [, word, body] = text.match(/^(title|unit|stages|row)(?![\w-])(.*)$/i) ?? [];
     const key = word?.toLowerCase();
