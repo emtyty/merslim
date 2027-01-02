@@ -8,9 +8,11 @@ import { estimateTextWidth, splitOnBr, wrapText } from './layout/flowchartGeomet
 import { TECHNICAL_SHADES, applyLook } from './look';
 import { NOVA_SERIES } from './nova';
 import { emphasize, findLabel, highlightList } from './highlight';
+import { findTarget, isError, placeNear, stackNotes } from './notes';
 import { soleMaximum } from './presentation';
-import { escXml, palette, svgOpen, tspans, type BuildOptions } from './svgBuilders';
-import type { XYChartIR, XYChartSeries } from './types';
+import { drawNote, escXml, palette, svgOpen, tspans, type BuildOptions } from './svgBuilders';
+import type { BBox } from './layout/flowchartGeometry';
+import type { NoteIR, XYChartIR, XYChartSeries } from './types';
 import { MAX_VALUE, markerPlace, stackSpans } from './xyChartParser';
 
 // ── Scales ───────────────────────────────────────────────────────────────
@@ -168,6 +170,18 @@ function barNames(ir: XYChartIR): string[] {
   return resolved.series.flatMap((s) => (s.kind === 'bar' ? s.values.map((_, i) => nameAt(resolved, i, s.values.length)) : []));
 }
 
+/** The values a note is about: one of a series (`Sales, Feb`), or all in a
+ *  category. */
+function noteTargets(resolved: Resolved, name: string): { s: number; i: number }[] {
+  const all = resolved.series.flatMap((s, k) => s.values.map((_, i) => ({ s: k, i, at: nameAt(resolved, i, s.values.length), series: s.name && oneLine(s.name) })));
+  return findTarget(all.map((v) => [v.at, v.series && `${v.series}, ${v.at}`]), name).map((n) => all[n]);
+}
+
+/** Whether a note can name this. */
+export const chartHas = (ir: XYChartIR, name: string) => noteTargets(resolve(ir), name).length > 0;
+
+const CHART_NOTE_CHARS = 32;
+
 // ── SVG ──────────────────────────────────────────────────────────────────
 
 // Neighbours stay apart for color-blind readers, and every color has a
@@ -210,6 +224,8 @@ export function buildXYChartSvg(ir: XYChartIR, options: BuildOptions = {}): stri
   // fitted around it at the end.
   const box = { x0: 0, y0: 0, x1: 0, y1: 0 };
   const parts: string[] = [];
+  /** What notes should not cover. */
+  const taken: BBox[] = [];
   const cover = (x0: number, y0: number, x1: number, y1: number) => {
     box.x0 = Math.min(box.x0, x0);
     box.y0 = Math.min(box.y0, y0);
@@ -220,6 +236,7 @@ export function buildXYChartSvg(ir: XYChartIR, options: BuildOptions = {}): stri
     const w = lines.reduce((max, l) => Math.max(max, estimateTextWidth(l, size)), 0);
     const left = anchor === 'start' ? x : anchor === 'end' ? x - w : x - w / 2;
     cover(left, y - size, left + w, y + (lines.length - 1) * LINE_H + 4);
+    taken.push({ x: left, y: y - size, width: w, height: (lines.length - 1) * LINE_H + size + 4 });
     const content = lines.length === 1 ? escXml(lines[0]) : tspans(lines, r2(x), LINE_H);
     parts.push(`<text x="${r2(x)}" y="${r2(y)}" text-anchor="${anchor}" font-size="${size}" ${attrs}>${content}</text>`);
   };
@@ -366,6 +383,8 @@ export function buildXYChartSvg(ir: XYChartIR, options: BuildOptions = {}): stri
       const inRange = (n: number) => Math.max(lo, Math.min(hi, n));
       const [start, end] = own?.[i] ?? [0, v];
       const tip = up(inRange(end));
+      const [near, far] = [Math.min(tip, zero), Math.max(tip, zero)];
+      taken.push(across ? { x: near, y: from, width: far - near, height: thick } : { x: from, y: near, width: thick, height: far - near });
       const cut = end < lo || end > hi;
       // Only the last part of a stack is rounded; the others leave a gap.
       const last = !spans || !bars.slice(barIndex).some((other) => (other.values[i] ?? 0) * v > 0);
@@ -412,6 +431,11 @@ export function buildXYChartSvg(ir: XYChartIR, options: BuildOptions = {}): stri
         const x = r2(p + (q - p) * t);
         return across ? `${r2(up(v))} ${x}` : `${x} ${r2(up(v))}`;
       };
+      const [from, to] = [along(i - 1, s.values.length), along(i, s.values.length)];
+      for (let t = 0; t <= 1; t += 0.05) {
+        const [p, q] = [from + (to - from) * t, up(part.v0 + (part.v1 - part.v0) * t)];
+        taken.push({ x: (across ? q : p) - 4, y: (across ? p : q) - 4, width: 8, height: 8 });
+      }
       const start = point(part.t0, part.v0);
       d += `${start === pen ? '' : `${d && ' '}M ${start}`} L ${(pen = point(part.t1, part.v1))}`;
     }
@@ -432,6 +456,35 @@ export function buildXYChartSvg(ir: XYChartIR, options: BuildOptions = {}): stri
     parts.push(showSeries(s, parts.splice(first).join('')));
   });
   for (const draw of labels) draw();
+
+  // ── Notes, next to their value with a line to it
+  const byTarget = new Map<string, NoteIR[]>();
+  for (const note of ir.notes ?? []) byTarget.set(note.target, [...(byTarget.get(note.target) ?? []), note]);
+  for (const [target, notes] of byTarget) {
+    // Of several values in a category, the one that ends furthest out.
+    const ends = noteTargets(resolved, target).map(({ s, i }) => {
+      const own = series[s];
+      const v = (own.kind === 'bar' && spans ? spans[bars.indexOf(own)][i]?.[1] : own.values[i]) ?? baseline(value);
+      const side = own.kind === 'bar' && !spans ? bars.indexOf(own) * (thick + gap) - group / 2 + thick / 2 : 0;
+      return { s, i, v: Math.max(lo, Math.min(hi, v)), p: along(i, own.values.length) + side };
+    });
+    if (ends.length === 0) continue;
+    const end = ends.reduce((a, b) => (b.v > a.v ? b : a));
+    const at = across ? { x: up(end.v), y: end.p } : { x: end.p, y: up(end.v) };
+    const stack = stackNotes(notes.map((n) => n.text), ir.noteWidth ?? CHART_NOTE_CHARS);
+    // Clear of the axis labels, but free to stick out where nothing else is.
+    const spot = placeNear(at, stack, taken, across ? { x: 0, y: 0, width: width + 1000, height } : { x: 0, y: -1000, width, height: height + 1000 });
+    const box = { ...spot, width: stack.width, height: stack.height };
+    cover(box.x, box.y, box.x + box.width, box.y + box.height);
+    // The next one keeps some distance.
+    taken.push({ x: box.x - 6, y: box.y - 6, width: box.width + 12, height: box.height + 12 });
+    const nearest = (v: number, from: number, size: number) => Math.max(from, Math.min(v, from + size));
+    const [nx, ny] = [nearest(at.x, box.x, box.width), nearest(at.y, box.y, box.height)];
+    const fades = (anyNamed || inNames.length > 0) && !isNamed(series[end.s]) && !isChosen(end.i, series[end.s].values.length);
+    const show = (markup: string, text: string) => emphasize(markup, fades && !isError(text) ? 'faded' : undefined);
+    parts.push(show(`<line x1="${r2(at.x)}" y1="${r2(at.y)}" x2="${r2(nx)}" y2="${r2(ny)}" stroke="${common.text}" stroke-width="1.5"/>`, notes[0].text));
+    for (const n of stack.notes) parts.push(show(drawNote({ ...n, x: r2(box.x), y: r2(box.y + n.y) }, options), n.text));
+  }
 
   // Labels fly from their line like flags. Going from the last to the first,
   // each one clears those after it, so no line runs through a label.

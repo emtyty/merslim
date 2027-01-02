@@ -151,7 +151,7 @@ describe('note width', () => {
       const r = await draw(config(`noteWidth: ${value}`));
       expect(r.warnings).toEqual([{ line: 3, message: expect.stringContaining(`"${value}"`) }]);
     }
-    const r = await draw('---\nconfig:\n  noteWidth: 40\n---\nflowchart LR\nA --> B');
-    expect(r.warnings).toEqual([{ line: 3, message: expect.stringContaining('sequence') }]);
+    const r = await draw('---\nconfig:\n  noteWidth: 40\n---\npie\n"A" : 1');
+    expect(r.warnings).toEqual([{ line: 3, message: expect.stringContaining('noteWidth') }]);
   });
 });

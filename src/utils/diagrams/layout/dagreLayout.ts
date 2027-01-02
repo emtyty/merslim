@@ -4,6 +4,7 @@
 // for every node. Renderer-agnostic — produces plain { x, y } coordinates.
 
 import dagre from 'dagre';
+import { boxesWithNotes, flowchartNotes } from '../notes';
 import type { FlowchartIR, FlowDirection, NodeIR } from '../types';
 import {
   SLANT,
@@ -69,23 +70,36 @@ export function layoutFlowchart(ir: FlowchartIR, options: DagreLayoutOptions = {
     );
   }
 
-  const first = runDagre(ir, sizes, sizes, options);
   const inPixels = options.subgraphFrames !== false;
+  const notes = flowchartNotes(inPixels ? ir : { ...ir, notes: undefined }, sizes);
+  // Nodes are centered in their room, so it grows on both sides.
+  const room = new Map(
+    [...sizes].map(([id, { width, height }]) => {
+      const own = notes.get(id) ?? [];
+      const reach = (from: number, to: number, size: number) => size + 2 * Math.max(0, -from, to - size);
+      return [id, {
+        width: reach(Math.min(...own.map((n) => n.x)), Math.max(...own.map((n) => n.x + n.width)), width),
+        height: reach(Math.min(...own.map((n) => n.y)), Math.max(...own.map((n) => n.y + n.height)), height),
+      }];
+    }),
+  );
+  const first = runDagre(ir, sizes, room, options);
   const metrics = options.frameMetrics ?? (inPixels ? SVG_FRAME : null);
 
   // Dagre sizes a cluster by its content only, so a title wider than that
   // would run into the neighbours. Reserve the missing width on one node of
   // each such subgraph and lay out again; the node itself is not drawn wider.
-  const slots = metrics && ir.subgraphs?.length ? reserveTitleWidth(ir, sizes, first.nodePositions, metrics) : null;
+  const slots = metrics && ir.subgraphs?.length ? reserveTitleWidth(ir, room, sizes, first.nodePositions, metrics) : null;
   const result = slots ? runDagre(ir, sizes, slots, options) : first;
   if (!inPixels) return { ...result, edgeRoutes: [] };
 
   const margin = options.margin ?? 24;
   const boxes = toBoxes(result.nodePositions, sizes);
-  const frames = computeSubgraphBoxes(ir, boxes);
-  const edgeRoutes = routeFlowchartEdges(ir, boxes, frames, result.bends, options.rightAngles);
+  const noted = boxesWithNotes(boxes, notes);
+  const frames = computeSubgraphBoxes(ir, noted);
+  const edgeRoutes = routeFlowchartEdges(ir, boxes, frames, result.bends, options.rightAngles, noted);
   let { width, height } = result;
-  for (const frame of frames.values()) {
+  for (const frame of [...frames.values(), ...noted.values()]) {
     width = Math.max(width, frame.x + frame.width + margin);
     height = Math.max(height, frame.y + frame.height + margin);
   }
@@ -117,6 +131,8 @@ export function routeFlowchartEdges(
   frames: Map<string, BBox>,
   bends?: (EdgeBends | undefined)[],
   rightAngles = false,
+  /** What edges keep clear of: the nodes, with what is next to them. */
+  occupied = boxes,
 ): (EdgeRoute | undefined)[] {
   const ends = new Map<string, RouteEnd>();
   for (const [id, box] of frames) ends.set(id, { box, floating: true });
@@ -151,7 +167,7 @@ export function routeFlowchartEdges(
         horizontal,
       };
     }),
-    rightAngles ? [...boxes.values()] : undefined,
+    rightAngles ? [...occupied.values()] : undefined,
   );
 }
 
@@ -164,12 +180,13 @@ function toBoxes(
 
 function reserveTitleWidth(
   ir: FlowchartIR,
+  room: Map<string, NodeSize>,
   sizes: Map<string, NodeSize>,
   positions: Map<string, { x: number; y: number }>,
   metrics: FrameMetrics,
 ): Map<string, NodeSize> | null {
   const boxes = toBoxes(positions, sizes);
-  const slots = new Map(sizes);
+  const slots = new Map(room);
   let changed = false;
   const subgraphs = flattenSubgraphs(ir.subgraphs);
   const parentOf = new Map(subgraphs.map((sg) => [sg.id, sg.parent]));

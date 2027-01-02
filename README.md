@@ -491,6 +491,32 @@ sequenceDiagram
   participants that are further apart. Set `noteWidth: 40` under `config:` for
   another number of characters.
 
+### Notes in other diagrams
+
+Flowcharts, XY charts and git graphs take notes from the config, as `Name: text`,
+so the diagram itself stays plain mermaid:
+
+```mermaid
+---
+config:
+  notes:
+    - "Match: error: lookup.ts:42 compares the index"
+    - "Ship: Runs twice a day"
+---
+flowchart LR
+  Read --> Match --> Ship
+```
+
+| Diagram | What a note can name |
+|---|---|
+| Flowchart | A node, by its label or id |
+| XY chart | A category (`Feb`), or one value of a series (`Online, Feb`) |
+| Git graph | A commit, by its id or tag |
+
+`error:` and `noteWidth` work as above. Text output lists the notes below the
+diagram. A name that matches nothing is reported in `warnings`, and so are notes
+in other diagram types. In a sequence diagram, write `Note over A: text`.
+
 ## Dark mode
 
 Pass a `dark` prop to `<DiagramRenderer/>`, or use the helper to track a `.dark` class on `<html>`:

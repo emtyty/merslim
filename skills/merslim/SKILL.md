@@ -106,6 +106,17 @@ number: `highlight: "#4"` is the fourth one. To point at a bug, highlight the
 wrong message and add a note such as `Note over L: error: lookup.ts:42 compares
 the index`. Notes that start with `error:` are red and never fade.
 
+Flowcharts, XY charts and git graphs take notes too, from the config. Name a
+node, a category (`Feb`) or value (`Online, Feb`), or a commit id or tag:
+
+```yaml
+---
+config:
+  notes:
+    - "Match: error: lookup.ts:42 compares the index"
+---
+```
+
 Highlight only what the user wants to stress; if most of it is, nothing is.
 
 Looks change SVG and PNG only, not text output.
@@ -355,5 +366,5 @@ gitGraph
 These give a warning, so leave them out: flowchart `click` and `linkStyle`,
 sequence `rect` and `box` backgrounds,
 class `namespace` frames, parallel state regions (`--`), mermaid themes and
-any frontmatter or `%%{init}%%` setting other than `title`, `look`, `accent`, `highlight` and `noteWidth`. For colors, use `--dark`, `classDef` and `style`.
+any frontmatter or `%%{init}%%` setting other than `title`, `look`, `accent`, `highlight`, `notes` and `noteWidth`. For colors, use `--dark`, `classDef` and `style`.
 Diagram types not shown above are not supported.
