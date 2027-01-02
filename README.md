@@ -448,7 +448,7 @@ choose another way. In an init block, write `"highlight": ["A --> B", "C"]`.
 |---|---|
 | Flowchart, state, architecture, C4 | A node, or a group with all that is in it |
 | Class, ER | A class or table |
-| Sequence | A participant |
+| Sequence | A participant, or a [message](#point-at-one-step-of-a-sequence) |
 | Mindmap | A branch |
 | Gantt, timeline, journey | A task or event, or a section |
 | Quadrant | A point |
@@ -464,6 +464,32 @@ for a picker, and `highlightProblems(ir, highlight)` returns those messages.
 In `presentation`, a pie slice or a bar of a single series gets the highlight
 color instead, and the largest one does if you name nothing. `none` turns that
 off.
+
+### Point at one step of a sequence
+
+To show where something goes wrong, highlight the message and say why in a note:
+
+```mermaid
+---
+config:
+  highlight: "Match(49) (190)"
+---
+sequenceDiagram
+  Caller->>Lookup: Find(190)
+  Lookup->>Store: Match(49) (190)
+  Store-->>Lookup: row 49
+  Note over Lookup: error: lookup.ts:42 compares the index, not the id
+```
+
+- **Message**: name it by its text, or by its number, such as `"#2"` for the
+  second one, if the same text appears more than once. Messages count from 1, as
+  with `autonumber`. Its two participants stay strong, but not their other
+  messages. A participant named along with a message keeps only its box and
+  lifeline.
+- **Error**: a note that starts with `error:` is red, and never fades.
+- **Note width**: notes fit up to 60 characters on a line, or more if they cover
+  participants that are further apart. Set `noteWidth: 40` under `config:` for
+  another number of characters.
 
 ## Dark mode
 

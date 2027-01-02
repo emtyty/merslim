@@ -12,6 +12,8 @@ interface Item {
   names: string[];
   /** Key of what it is part of. Choosing that keeps this too. */
   parent?: unknown;
+  /** Only looked at if nothing else has the name. */
+  last?: boolean;
 }
 
 /** Key of a section, which has no object of its own. */
@@ -49,7 +51,11 @@ function itemsOf(ir: Exclude<DiagramIR, XYChartIR>): Item[] {
     case 'er':
       return ir.schema.tables.map((t) => ({ key: t.name, names: [t.name] }));
     case 'sequence':
-      return ir.participants.map((p) => ({ key: p.id, names: [p.label, p.id] }));
+      return [
+        ...ir.participants.map((p) => ({ key: p.id, names: [p.label, p.id] })),
+        // Numbered as `autonumber` does.
+        ...ir.steps.filter((s) => s.kind === 'message').map((m, i) => ({ key: m, names: [m.label, `#${i + 1}`], last: true })),
+      ];
     case 'mindmap': {
       // The root is part of every branch, so it is not a choice of its own.
       const walk = (node: MindmapNode, parent?: string): Item[] => [
@@ -82,16 +88,18 @@ function itemsOf(ir: Exclude<DiagramIR, XYChartIR>): Item[] {
 
 /** Items by label; only if no label matches, by their other names. */
 function choose(items: Item[], wanted: string): Item[] {
-  for (const level of [0, 1]) {
-    const found = items.filter((item) => item.names[level] !== undefined && same(item.names[level], wanted));
-    if (found.length > 0) return found;
+  for (const last of [false, true]) {
+    for (const level of [0, 1]) {
+      const found = items.filter((item) => !!item.last === last && item.names[level] && same(item.names[level], wanted));
+      if (found.length > 0) return found;
+    }
   }
   return [];
 }
 
 /** Labels that can be highlighted, for all types but XY charts. */
 export function itemLabels(ir: Exclude<DiagramIR, XYChartIR>): string[] {
-  return [...new Set(itemsOf(ir).flatMap((item) => (item.names.length > 0 ? [plain(item.names[0])] : [])))];
+  return [...new Set(itemsOf(ir).flatMap((item) => (item.names[0] ? [plain(item.names[0])] : [])))];
 }
 
 // ── Paths ────────────────────────────────────────────────────────────────
@@ -185,6 +193,12 @@ export function resolveHighlight(ir: Exclude<DiagramIR, XYChartIR>, wanted: stri
     else {
       const problem = followPath(entry, all, links, chosen);
       if (problem) chosen.problems.push(problem);
+    }
+  }
+  // A message keeps its two ends, but not what else they send.
+  if (ir.type === 'sequence') {
+    for (const step of ir.steps) {
+      if (step.kind === 'message' && chosen.items.has(step)) chosen.stops.add(step.from).add(step.to);
     }
   }
   // Choosing a group keeps what is in it. A set visits what is added on the

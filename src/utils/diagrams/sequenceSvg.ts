@@ -17,6 +17,8 @@ const HEAD_GAP = 28; // between neighbouring participant boxes
 const SELF_LOOP_W = 36;
 const BAR_W = 10;
 const FRAME_PAD = 14;
+const NOTE_CHARS = 60;
+const NOTE_PAD = 24;
 
 interface Block {
   text: string[];
@@ -34,11 +36,16 @@ function textAt(b: Block, x: number, y: number, attrs: string, lineHeight = LINE
   return `<text x="${x}" y="${y}" ${attrs}>${body}</text>`;
 }
 
+/** Notes that start with `error:` are drawn in red. */
+const isError = (note: SequenceNote) => /^\s*error\s*:/i.test(note.text);
+
 export function sequenceToSvg(ir: SequenceIR, options: BuildOptions = {}): string {
   const dark = options.dark ?? false;
   const padding = options.padding ?? 32;
   const { common, brand, nova } = palette(options);
   const focus = focusOn(ir, options);
+  // Once a message is named, participants no longer keep all of theirs.
+  const byMessage = ir.steps.some((s) => s.kind === 'message' && focus.keeps(s));
   const c = {
     line: dark ? '#94a3b8' : '#64748b',
     life: brand?.border ?? (dark ? '#475569' : '#cbd5e1'),
@@ -46,9 +53,16 @@ export function sequenceToSvg(ir: SequenceIR, options: BuildOptions = {}): strin
     headBorder: brand?.tints[0].fill ?? (dark ? '#475569' : '#cbd5e1'),
     headText: brand?.tints[0].text ?? common.text,
     label: dark ? '#cbd5e1' : '#334155',
-    noteFill: brand?.softHighlight.fill ?? (dark ? '#451a03' : '#fef3c7'),
-    noteBorder: brand?.softHighlight.fill ?? (dark ? '#92400e' : '#fcd34d'),
-    noteText: brand?.softHighlight.text ?? (dark ? '#fde68a' : '#78350f'),
+    note: {
+      fill: brand?.softHighlight.fill ?? (dark ? '#451a03' : '#fef3c7'),
+      border: brand?.softHighlight.fill ?? (dark ? '#92400e' : '#fcd34d'),
+      text: brand?.softHighlight.text ?? (dark ? '#fde68a' : '#78350f'),
+    },
+    error: {
+      fill: brand?.danger.fill ?? nova?.danger.fill ?? (dark ? '#450a0a' : '#fee2e2'),
+      border: brand?.danger.fill ?? nova?.danger.text ?? (dark ? '#f87171' : '#dc2626'),
+      text: brand?.danger.text ?? nova?.danger.text ?? (dark ? '#fecaca' : '#7f1d1d'),
+    },
     tab: brand?.tints[3].fill ?? (dark ? '#334155' : '#e2e8f0'),
   };
   if (ir.participants.length === 0) return svgOpen(0, 0, 100, 100, common.canvasBg) + '</svg>';
@@ -61,7 +75,7 @@ export function sequenceToSvg(ir: SequenceIR, options: BuildOptions = {}): strin
 
   let number = 0;
   const labels = ir.steps.map((step) => {
-    if (step.kind === 'note') return block(step.text, 32);
+    if (step.kind === 'note') return block(step.text, ir.noteWidth ?? NOTE_CHARS);
     if (step.kind !== 'message') return block('', 1);
     number++;
     return block(ir.autonumber ? `${number}. ${step.label}` : step.label, 40);
@@ -95,6 +109,20 @@ export function sequenceToSvg(ir: SequenceIR, options: BuildOptions = {}): strin
   for (const d of demands) widen(...d);
   const xs = [0];
   gap.forEach((g, i) => xs.push(Math.round(xs[i] + g)));
+
+  // Notes across several participants fill the room that is there anyway.
+  const spanOf = (note: SequenceNote) => {
+    const at = note.participants.flatMap((p) => xs[index.get(p) ?? -1] ?? []);
+    return { at, left: Math.min(...at), right: Math.max(...at) };
+  };
+  const spanWidth = (left: number, right: number) => (right > left ? right - left + 60 : 0);
+  ir.steps.forEach((step, i) => {
+    if (step.kind !== 'note' || step.side !== 'over' || ir.noteWidth) return;
+    const { left, right } = spanOf(step);
+    const perChar = estimateTextWidth(step.text, FONT) / step.text.length;
+    const fits = Math.floor((spanWidth(left, right) - NOTE_PAD) / perChar);
+    if (fits > NOTE_CHARS) labels[i] = block(step.text, fits);
+  });
 
   // ── Steps ────────────────────────────────────────────────────────────
   let minX = -headW[0] / 2;
@@ -171,23 +199,23 @@ export function sequenceToSvg(ir: SequenceIR, options: BuildOptions = {}): strin
   };
 
   const drawNote = (note: SequenceNote, i: number, y: number): number => {
-    const at = note.participants.map((p) => index.get(p)).filter((p): p is number => p !== undefined).map((p) => xs[p]);
+    const { at, left, right } = spanOf(note);
     if (at.length === 0) return y;
     const label = labels[i];
-    const left = Math.min(...at);
-    const right = Math.max(...at);
-    let w = Math.max(80, Math.ceil(label.width) + 24);
+    const error = isError(note);
+    const colors = error ? c.error : c.note;
+    let w = Math.max(80, Math.ceil(label.width) + NOTE_PAD);
     let x: number;
     if (note.side === 'over') {
-      w = Math.max(w, right - left + (at.length > 1 ? 60 : 0));
+      w = Math.max(w, spanWidth(left, right));
       x = (left + right - w) / 2;
     } else {
       x = note.side === 'left' ? left - 14 - w : right + 14;
     }
     const h = label.text.length * LINE_H + 14;
     const top = y + 8;
-    messages.push(`<rect x="${x}" y="${top}" width="${w}" height="${h}" rx="4" fill="${c.noteFill}" stroke="${c.noteBorder}" stroke-width="1"/>`);
-    messages.push(textAt(label, x + w / 2, top + 18, `text-anchor="middle" font-size="${FONT}" fill="${c.noteText}"`));
+    messages.push(`<rect x="${x}" y="${top}" width="${w}" height="${h}" rx="4" fill="${colors.fill}" stroke="${colors.border}" stroke-width="${error ? 2.5 : 1}"/>`);
+    messages.push(textAt(label, x + w / 2, top + 18, `text-anchor="middle" font-size="${FONT}" fill="${colors.text}"`));
     cover(x, x + w);
     stepY[i] = top + h;
     return top + h + 8;
@@ -238,11 +266,12 @@ export function sequenceToSvg(ir: SequenceIR, options: BuildOptions = {}): strin
     switch (step.kind) {
       case 'message':
         y = drawMessage(step, i, y);
-        messages.push(focus.show(messages.splice(first).join(''), step.from, step.to));
+        messages.push(focus.show(messages.splice(first).join(''), step, ...(byMessage ? [] : [step.from, step.to])));
         break;
       case 'note':
         y = drawNote(step, i, y);
-        messages.push(focus.show(messages.splice(first).join(''), ...step.participants));
+        // Errors are there to be seen, so they never fade.
+        if (!isError(step)) messages.push(focus.show(messages.splice(first).join(''), ...(byMessage ? [] : step.participants)));
         break;
       case 'block-start': {
         const label = block(step.label, 60);

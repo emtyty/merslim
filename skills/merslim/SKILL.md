@@ -101,6 +101,11 @@ config:
 ---
 ```
 
+In a sequence diagram, `highlight` can also name a message, by its text or its
+number: `highlight: "#4"` is the fourth one. To point at a bug, highlight the
+wrong message and add a note such as `Note over L: error: lookup.ts:42 compares
+the index`. Notes that start with `error:` are red and never fade.
+
 Highlight only what the user wants to stress; if most of it is, nothing is.
 
 Looks change SVG and PNG only, not text output.
@@ -155,6 +160,7 @@ sequenceDiagram
 ```
 
 Blocks: `loop`, `alt`/`else`, `opt`, `par`/`and`. Activate with `->>+` and `-->>-`.
+Notes wrap at about 60 characters; `noteWidth: 40` under `config:` changes that.
 
 ### Architecture
 
@@ -347,6 +353,7 @@ gitGraph
 ## Not drawn
 
 These give a warning, so leave them out: flowchart `click` and `linkStyle`,
+sequence `rect` and `box` backgrounds,
 class `namespace` frames, parallel state regions (`--`), mermaid themes and
-any frontmatter or `%%{init}%%` setting other than `title`, `look`, `accent` and `highlight`. For colors, use `--dark`, `classDef` and `style`.
+any frontmatter or `%%{init}%%` setting other than `title`, `look`, `accent`, `highlight` and `noteWidth`. For colors, use `--dark`, `classDef` and `style`.
 Diagram types not shown above are not supported.
