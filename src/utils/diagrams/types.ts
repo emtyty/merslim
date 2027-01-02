@@ -137,7 +137,23 @@ export interface SubgraphIR {
   subgraphs?: SubgraphIR[];
 }
 
-export interface FlowchartIR {
+/** A note next to one part of a diagram, from `notes:` in the config. */
+export interface NoteIR {
+  /** Name of the part: a node, a commit or its tag, or a category of a chart,
+   *  with the series before it if that matters (`Sales, Feb`). */
+  target: string;
+  /** Red if it starts with `error:`. */
+  text: string;
+}
+
+/** Diagrams that take notes. */
+export interface Noted {
+  notes?: NoteIR[];
+  /** Characters per line in notes, as set with `noteWidth`. */
+  noteWidth?: number;
+}
+
+export interface FlowchartIR extends Noted {
   type: 'flowchart';
   direction: FlowDirection;
   nodes: NodeIR[];
@@ -220,7 +236,7 @@ export interface XYChartMarker {
   at: string;
   label: string;
 }
-export interface XYChartIR {
+export interface XYChartIR extends Noted {
   type: 'xychart';
   title?: string;
   /** Bars of all series on top of each other instead of side by side. */
@@ -580,7 +596,7 @@ export type GitGraphOp =
   | { kind: 'merge'; from: string; tag?: string }
   | { kind: 'cherry-pick'; commitId: string };
 
-export interface GitGraphIR {
+export interface GitGraphIR extends Noted {
   type: 'gitgraph';
   title?: string;
   ops: GitGraphOp[];

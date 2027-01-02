@@ -21,7 +21,8 @@ import {
   buildTimelineAscii,
 } from './asciiBuilders';
 import { parseToIR } from './parser';
-import { buildXYChartAscii } from './xyChart';
+import { takesNotes } from './notes';
+import { buildXYChartAscii, oneLine } from './xyChart';
 import { buildStageTimelineAscii } from './stageTimeline';
 import type {
   ArchitectureIR,
@@ -46,6 +47,14 @@ import type {
  *  that already have an IR (e.g. the React toolbar) use this; callers with
  *  a raw source string use `sourceToAscii` instead. */
 export function asciiFromIR(ir: DiagramIR): string | null {
+  const text = drawText(ir);
+  if (!text || !takesNotes(ir) || !ir.notes?.length) return text;
+  // There is no room for boxes, so notes are listed.
+  const list = ir.notes.map((n) => `  ${oneLine(n.target)}: ${oneLine(n.text)}`);
+  return [text.trimEnd(), '', 'Notes:', ...list].join('\n');
+}
+
+function drawText(ir: DiagramIR): string | null {
   switch (ir.type) {
     case 'flowchart':
       return buildFlowchartAscii(ir as FlowchartIR);

@@ -43,6 +43,7 @@ import type {
 } from './types';
 import { layoutFlowchart, routeFlowchartEdges } from './layout/dagreLayout';
 import { TECHNICAL_SHADES, TECHNICAL_TASKS, applyLook, isRightAngled, type DiagramLook } from './look';
+import { NOTE_FONT, NOTE_LINE_H, NOTE_PAD, boxesWithNotes, flowchartNotes, noteColors, notesByItem, showNote, stackNotes, type NoteBox } from './notes';
 import { emphasize, faded, focusOn, highlightList, resolveHighlight, sectionKey, type Emphasis, type Highlight } from './highlight';
 import { NOVA_SERIES, novaRoles, type NovaRoles } from './nova';
 import { brandFor, brandText, sliceFills, withShadow, type Brand, type Swatch } from './presentation';
@@ -326,12 +327,14 @@ export function buildFlowchartSvg(
 
   if (boxes.size === 0) return svgOpen(0, 0, 100, 100, common.canvasBg) + '</svg>';
 
-  const frames = computeSubgraphBoxes(ir, boxes);
+  const notes = flowchartNotes(ir, boxes);
+  const noted = boxesWithNotes(boxes, notes);
+  const frames = computeSubgraphBoxes(ir, noted);
 
-  const routes = options.edgeRoutes ?? routeFlowchartEdges(ir, boxes, frames, undefined, isRightAngled(options.look));
+  const routes = options.edgeRoutes ?? routeFlowchartEdges(ir, boxes, frames, undefined, isRightAngled(options.look), noted);
   const drawn = ir.edges.map((e, i) => (e.kind === 'invisible' ? undefined : routes[i]));
 
-  const { minX, minY, width, height } = canvasBounds([...boxes.values(), ...frames.values()], drawn, ir.edges, padding);
+  const { minX, minY, width, height } = canvasBounds([...noted.values(), ...frames.values()], drawn, ir.edges, padding);
 
   const parts: string[] = [];
   parts.push(svgOpen(minX, minY, width, height, common.canvasBg, 'Flowchart diagram'));
@@ -364,10 +367,23 @@ export function buildFlowchartSvg(
     if (!box) continue;
     const shape = buildFlowNode(node, box, applyStyle(byKind[node.kind], node.style), node.style);
     parts.push(focus.show(brand ? withShadow(shape, options.dark ?? false) : shape, node.id));
+    for (const note of notes.get(node.id) ?? []) {
+      parts.push(showNote(focus, drawNote({ ...note, x: box.x + note.x, y: box.y + note.y }, options), note.text, node.id));
+    }
   }
 
   parts.push('</svg>');
   return applyLook(parts.join(''), options.look, true);
+}
+
+/** A note where its box says. */
+export function drawNote(note: NoteBox, options: BuildOptions): string {
+  const colors = noteColors(note.text, options.dark ?? false, palette(options));
+  const x = note.x + NOTE_PAD / 2;
+  return (
+    `<rect x="${note.x}" y="${note.y}" width="${note.width}" height="${note.height}" rx="4" fill="${colors.fill}" stroke="${colors.border}" stroke-width="${colors.width}"/>` +
+    `<text x="${x}" y="${note.y + 18}" font-size="${NOTE_FONT}" fill="${colors.text}">${tspans(note.lines, x, NOTE_LINE_H)}</text>`
+  );
 }
 
 function buildSubgraphFrame(label: string, box: BBox, common: PaletteCommon, style?: StyleIR): string {
@@ -2028,14 +2044,8 @@ interface GitCommit {
   isMerge?: boolean;
 }
 
-export function buildGitGraphSvg(ir: GitGraphIR, options: BuildOptions = {}): string {
-  const { common, brand, nova } = palette(options);
-  const focus = focusOn(ir, options);
-  const dark = options.dark ?? false;
-  const padding = options.padding ?? 40;
-  const titleH = ir.title ? 32 : 0;
-
-  // Walk ops to compute commits + branches.
+/** Walk the ops to find the commits and branches. */
+function gitHistory(ir: GitGraphIR): { commits: GitCommit[]; branchOrder: string[] } {
   const commits: GitCommit[] = [];
   const branchOrder: string[] = ['main'];
   const branchHead = new Map<string, string | null>(); // branch → latest commit id
@@ -2090,6 +2100,21 @@ export function buildGitGraphSvg(ir: GitGraphIR, options: BuildOptions = {}): st
       branchHead.set(currentBranch, id);
     }
   }
+  return { commits, branchOrder };
+}
+
+/** What notes can name: each commit by its id, as drawn, or by its tag. */
+export const commitNames = (ir: GitGraphIR) => gitHistory(ir).commits.map((c): [string, string?] => [c.id, c.tag]);
+
+const COMMIT_NOTE_CHARS = 60;
+
+export function buildGitGraphSvg(ir: GitGraphIR, options: BuildOptions = {}): string {
+  const { common, brand, nova } = palette(options);
+  const focus = focusOn(ir, options);
+  const dark = options.dark ?? false;
+  const padding = options.padding ?? 40;
+  const titleH = ir.title ? 32 : 0;
+  const { commits, branchOrder } = gitHistory(ir);
 
   const BRANCH_GAP = 60;
   const COMMIT_GAP = 70;
@@ -2097,12 +2122,26 @@ export function buildGitGraphSvg(ir: GitGraphIR, options: BuildOptions = {}): st
   const branchX = (b: string) => padding + 90 + (branchIdx.get(b) ?? 0) * BRANCH_GAP;
 
   const commitPositions = new Map<string, { x: number; y: number }>();
+  const labelX = padding + 90 + branchOrder.length * BRANCH_GAP + 24;
+  const tagAt = (c: GitCommit) => labelX + c.id.length * 7 + 12;
+  // Notes follow the id and tag. Tall ones push the commits around them apart.
+  const notes = new Map(
+    [...notesByItem(ir.notes, commits.map((c) => [c.id, c.tag]))].map(([i, texts]) => {
+      const c = commits[i];
+      const x = tagAt(c) + (c.tag ? c.tag.length * 6.5 + 24 : 4);
+      return [i, { x, ...stackNotes(texts, ir.noteWidth ?? COMMIT_NOTE_CHARS) }];
+    }),
+  );
+  let extra = 0;
   commits.forEach((c, i) => {
-    commitPositions.set(c.id, { x: branchX(c.branch), y: padding + titleH + 40 + i * COMMIT_GAP });
+    const more = Math.max(0, (notes.get(i)?.height ?? 0) + 12 - COMMIT_GAP) / 2;
+    extra += more;
+    commitPositions.set(c.id, { x: branchX(c.branch), y: padding + titleH + 40 + i * COMMIT_GAP + extra });
+    extra += more;
   });
 
-  const width = padding * 2 + 90 + branchOrder.length * BRANCH_GAP + 200;
-  const height = padding * 2 + titleH + 60 + commits.length * COMMIT_GAP;
+  const width = Math.max(padding * 2 + 90 + branchOrder.length * BRANCH_GAP + 200, ...[...notes.values()].map((n) => Math.ceil(n.x + n.width + padding)));
+  const height = padding * 2 + titleH + 60 + commits.length * COMMIT_GAP + extra;
 
   const branchColors = brand?.series ?? (nova && NOVA_SERIES) ?? ['#3b82f6', '#10b981', '#f59e0b', '#f43f5e', '#8b5cf6', '#06b6d4', '#ec4899'];
   const branchColor = (b: string) => branchColors[(branchIdx.get(b) ?? 0) % branchColors.length];
@@ -2145,7 +2184,7 @@ export function buildGitGraphSvg(ir: GitGraphIR, options: BuildOptions = {}): st
   }
 
   // Commit nodes
-  for (const c of commits) {
+  for (const [i, c] of commits.entries()) {
     const cp = commitPositions.get(c.id);
     if (!cp) continue;
     const first = parts.length;
@@ -2162,14 +2201,17 @@ export function buildGitGraphSvg(ir: GitGraphIR, options: BuildOptions = {}): st
       parts.push(`<circle cx="${cp.x}" cy="${cp.y}" r="${r}" fill="${color}" stroke="${dark ? '#0f172a' : '#ffffff'}" stroke-width="2"/>`);
     }
     // Commit id label
-    const labelX = padding + 90 + branchOrder.length * BRANCH_GAP + 24;
     parts.push(`<text x="${labelX}" y="${cp.y + 4}" font-family='${MONO_FAMILY}' font-size="11" fill="${common.text}">${escXml(c.id)}</text>`);
     if (c.tag) {
-      const tagX = labelX + c.id.length * 7 + 12;
+      const tagX = tagAt(c);
       parts.push(`<rect x="${tagX}" y="${cp.y - 8}" width="${c.tag.length * 6.5 + 12}" height="16" rx="3" fill="${color}" opacity="${brand || nova ? 1 : 0.85}"/>`);
       parts.push(`<text x="${tagX + 6}" y="${cp.y + 4}" font-size="10" font-weight="700" fill="${brand ? brandText(color) : '#ffffff'}">${escXml(c.tag)}</text>`);
     }
     parts.push(focus.show(parts.splice(first).join(''), c.branch));
+    const own = notes.get(i);
+    for (const n of own?.notes ?? []) {
+      parts.push(showNote(focus, drawNote({ ...n, x: own!.x, y: cp.y - own!.height / 2 + n.y }, options), n.text, c.branch));
+    }
   }
 
   parts.push('</svg>');

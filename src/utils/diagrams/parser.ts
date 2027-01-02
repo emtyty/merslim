@@ -12,7 +12,10 @@ import { parseAccent } from './presentation';
 import { parseFlowchart } from './flowchartParser';
 import { parseCycle } from './cycle';
 import { parseXYChart } from './xyChartParser';
+import { findTarget, takesNotes } from './notes';
 import { parseStageTimeline } from './stageTimeline';
+import { commitNames } from './svgBuilders';
+import { chartHas } from './xyChart';
 import { decodeEntities, noWarn, quoteSource, stripQuotes, own, warnUnknown, type Warn } from './parserShared';
 import type {
   ArchSide,
@@ -99,9 +102,15 @@ export async function detectDiagramType(source: string): Promise<RecognizedDiagr
   return 'unsupported';
 }
 
+/** An entry of `notes:`, not yet split into its target and text. */
+interface NoteLine {
+  text: string;
+  line: number;
+}
+
 /** Blank out the BOM, `--- frontmatter ---` and `%%{init}%%` blocks. Lines are
  *  emptied rather than removed so warnings keep their line numbers. */
-function blankPreamble(source: string, warn: Warn = noWarn): { text: string; title?: string; look?: DiagramLook; accent?: string; highlight?: string | string[]; noteWidth?: { value: number; line: number } } {
+function blankPreamble(source: string, warn: Warn = noWarn): { text: string; title?: string; look?: DiagramLook; accent?: string; highlight?: string | string[]; noteWidth?: { value: number; line: number }; notes?: NoteLine[] } {
   let text = source.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
   const blank = (part: string) => part.replace(/[^\n]+/g, '');
   let title: string | undefined;
@@ -127,6 +136,12 @@ function blankPreamble(source: string, warn: Warn = noWarn): { text: string; tit
     else warn(line, `Note width "${text}" is not a number of characters from 10 to 500 and was ignored`);
   };
 
+  let notes: NoteLine[] | undefined;
+  const readNotes = (entries: NoteLine[], line: number) => {
+    if (entries.length > 0) notes = entries;
+    else warn(line, 'No notes were read. Write each one as: - "Name: text"');
+  };
+
   const lines = text.split('\n');
   const first = lines.findIndex((l) => l.trim() !== '');
   if (first !== -1 && lines[first].trim() === '---') {
@@ -145,6 +160,8 @@ function blankPreamble(source: string, warn: Warn = noWarn): { text: string; tit
         if (h) highlight = readHighlight(h[1], lines.slice(i + 1, close));
         const w = lines[i].match(/^\s+noteWidth:\s*["']?([^\s"'#]+)/);
         if (w) readNoteWidth(w[1], i);
+        const n = lines[i].match(/^(\s+)notes:(?=\s|$)(.*)/);
+        if (n) readNotes(noteLines(n[2].trim(), lines.slice(i + 1, close), i, n[1].length), i);
         lines[i] = '';
       }
       text = lines.join('\n');
@@ -169,13 +186,56 @@ function blankPreamble(source: string, warn: Warn = noWarn): { text: string; tit
       }
       const w = part.match(/\bnoteWidth["']?\s*:\s*["']?([^\s"',}]+)/);
       if (w) readNoteWidth(w[1], line);
+      const n = part.match(/["']?\bnotes["']?\s*:\s*(\[|"[^"\n]*"|'[^'\n]*')/);
+      if (n) readNotes((n[1] === '[' ? listItems(part.slice(n.index! + n[0].length)) ?? [] : [stripQuotes(n[1])]).map((text) => ({ text, line })), line);
       return blank(part);
     }) + text.slice(end);
   }
   // The line patterns below backtrack over whitespace, so cap it. Indentation
   // is kept: it carries the levels of a mindmap.
   text = text.replace(/(?<=\S)[^\S\n]{9,}/g, ' ');
-  return { text, title, look, accent, highlight, noteWidth };
+  return { text, title, look, accent, highlight, noteWidth, notes };
+}
+
+/** The entries of `notes:`, as a list in either notation, as `Name: text`
+ *  lines or as one text. `below` are the lines after it. */
+function noteLines(value: string, below: string[], line: number, indent: number): NoteLine[] {
+  if (value.startsWith('[')) return (listItems([value.slice(1), ...below].join('\n')) ?? []).map((text) => ({ text, line }));
+  const scalar = (text: string) => {
+    const quoted = text.match(/^(?:"([^"]*)"|'([^']*)')\s*(?:#.*)?$/);
+    if (quoted) return quoted[1] ?? quoted[2];
+    // `Name: "text"`, where either may be quoted.
+    const pair = text.replace(/\s#.*$/, '').match(/^("[^"]*"|'[^']*'|[^"'].*?):\s+(.*)$/);
+    return pair ? `${stripQuotes(pair[1])}: ${stripQuotes(pair[2].trim())}` : text;
+  };
+  if (value && !value.startsWith('#')) return [{ text: scalar(value), line }];
+  const entries: NoteLine[] = [];
+  for (const [i, l] of below.entries()) {
+    const text = l.trim();
+    if (!text || text.startsWith('#')) continue;
+    const deeper = l.length - l.trimStart().length > indent;
+    if (!deeper && !text.startsWith('- ')) break;
+    entries.push({ text: scalar(text.replace(/^-\s+/, '')), line: line + 1 + i });
+  }
+  return entries;
+}
+
+/** Give the notes to the diagram, and report those with no place in it. */
+function addNotes(ir: DiagramIR, entries: NoteLine[], warn: Warn): void {
+  if (!takesNotes(ir)) {
+    const hint = ir.type === 'sequence' ? '; write "Note over A: text" in the diagram instead' : '; only flowcharts, XY charts and git graphs take them';
+    return warn(entries[0].line, `"notes" are not drawn in this diagram type${hint}`);
+  }
+  const items = ir.type === 'flowchart' ? ir.nodes.map((n): [string, string] => [n.label, n.id]) : ir.type === 'gitgraph' ? commitNames(ir) : [];
+  const known = (name: string) => (ir.type === 'xychart' ? chartHas(ir, name) : findTarget(items, name).length > 0);
+  for (const { text, line } of entries) {
+    // Names may contain colons as well, so take the first one that fits.
+    const splits = [...text.matchAll(/:\s+(?=\S)/g)].map((m) => ({ target: decodeEntities(text.slice(0, m.index).trim()), text: decodeEntities(text.slice(m.index + m[0].length).trim()) }));
+    const note = splits.find((s) => s.target && known(s.target));
+    if (note) (ir.notes ??= []).push(note);
+    else if (splits.length === 0) warn(line, `A note needs a name and a text, such as "Name: text". Skipped: ${quoteSource(text)}`);
+    else warn(line, `Note skipped: there is no "${splits[0].target}" here`);
+  }
 }
 
 /** Entries of a `[a, "b"]` list, from past its opening bracket. */
@@ -213,7 +273,7 @@ function readHighlight(value: string, below: string[]): string | string[] | unde
 
 function warnSetting(warn: Warn, line: number, name: string, value = ''): void {
   if (name === 'theme' && /^\s*["']?default\b/.test(value)) return;
-  if (!['look', 'accent', 'highlight', 'noteWidth'].includes(name)) warn(line, `Setting "${name}" is not supported and was ignored`);
+  if (!['look', 'accent', 'highlight', 'noteWidth', 'notes'].includes(name)) warn(line, `Setting "${name}" is not supported and was ignored`);
 }
 
 /** Report the frontmatter settings that change nothing: every top-level key
@@ -326,12 +386,13 @@ export async function parseToIR(source: string): Promise<ParseResult> {
   try {
     const warnings: ParseWarning[] = [];
     const warn: Warn = (line, message) => warnings.push({ line: line + 1, message });
-    const { text, title, look, accent, highlight, noteWidth } = blankPreamble(source, warn);
+    const { text, title, look, accent, highlight, noteWidth, notes } = blankPreamble(source, warn);
     const ir: DiagramIR = PARSERS[type](text, warn);
     if (noteWidth) {
-      if (ir.type === 'sequence') ir.noteWidth = noteWidth.value;
-      else warn(noteWidth.line, 'Setting "noteWidth" only applies to sequence diagrams and was ignored');
+      if (ir.type === 'sequence' || takesNotes(ir)) ir.noteWidth = noteWidth.value;
+      else warn(noteWidth.line, 'Setting "noteWidth" only applies to diagrams with notes and was ignored');
     }
+    if (notes) addNotes(ir, notes, warn);
     if (isEmptyIR(ir)) warnings.push({ line: 1, message: 'The diagram is empty: nothing to draw was found' });
     warnings.sort((a, b) => a.line - b.line);
 
