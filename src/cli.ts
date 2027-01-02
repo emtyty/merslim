@@ -31,7 +31,8 @@ Options:
       --accent <color>  Brand color for presentation, such as "#0f4c81"
       --highlight <label>
                         What to highlight, by its label, or a path such as
-                        "A --> B --> C". Repeat it for more. The rest fades.
+                        "A --> B --> C". In a sequence, also a message, by
+                        its text or as "#4". Repeat it for more. The rest fades.
                         none turns off the automatic one in presentation
       --scale <number>  Resolution of a png. Default: 2
       --font <path>     Font file or folder for a png, instead of the system's

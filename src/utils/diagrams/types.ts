@@ -329,6 +329,9 @@ export interface SequenceIR {
   /** Number the messages, as requested with `autonumber`. */
   autonumber?: boolean;
   activations?: SequenceActivation[];
+  /** Characters per line in notes, as set with `noteWidth`. Default: up to 60,
+   *  or more if the note spans participants that are further apart. */
+  noteWidth?: number;
 }
 
 /** Discriminated union of every native IR type the renderer registry knows

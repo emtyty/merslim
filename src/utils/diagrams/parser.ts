@@ -101,7 +101,7 @@ export async function detectDiagramType(source: string): Promise<RecognizedDiagr
 
 /** Blank out the BOM, `--- frontmatter ---` and `%%{init}%%` blocks. Lines are
  *  emptied rather than removed so warnings keep their line numbers. */
-function blankPreamble(source: string, warn: Warn = noWarn): { text: string; title?: string; look?: DiagramLook; accent?: string; highlight?: string | string[] } {
+function blankPreamble(source: string, warn: Warn = noWarn): { text: string; title?: string; look?: DiagramLook; accent?: string; highlight?: string | string[]; noteWidth?: { value: number; line: number } } {
   let text = source.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
   const blank = (part: string) => part.replace(/[^\n]+/g, '');
   let title: string | undefined;
@@ -120,6 +120,13 @@ function blankPreamble(source: string, warn: Warn = noWarn): { text: string; tit
     else warn(line, `Accent "${color}" is not a color and was ignored`);
   };
 
+  let noteWidth: { value: number; line: number } | undefined;
+  const readNoteWidth = (text: string, line: number) => {
+    const value = Number(text);
+    if (Number.isInteger(value) && value >= 10 && value <= 500) noteWidth = { value, line };
+    else warn(line, `Note width "${text}" is not a number of characters from 10 to 500 and was ignored`);
+  };
+
   const lines = text.split('\n');
   const first = lines.findIndex((l) => l.trim() !== '');
   if (first !== -1 && lines[first].trim() === '---') {
@@ -136,6 +143,8 @@ function blankPreamble(source: string, warn: Warn = noWarn): { text: string; tit
         if (a) readAccent((a[1] ?? a[2] ?? a[3]).trim(), i);
         const h = lines[i].match(/^\s+highlight:(?=\s|$)(.*)/);
         if (h) highlight = readHighlight(h[1], lines.slice(i + 1, close));
+        const w = lines[i].match(/^\s+noteWidth:\s*["']?([^\s"'#]+)/);
+        if (w) readNoteWidth(w[1], i);
         lines[i] = '';
       }
       text = lines.join('\n');
@@ -158,13 +167,15 @@ function blankPreamble(source: string, warn: Warn = noWarn): { text: string; tit
         const value = h[1] ?? h[2] ?? h[3];
         highlight = value === undefined ? listItems(part.slice(h.index! + h[0].length)) : value.trim() || undefined;
       }
+      const w = part.match(/\bnoteWidth["']?\s*:\s*["']?([^\s"',}]+)/);
+      if (w) readNoteWidth(w[1], line);
       return blank(part);
     }) + text.slice(end);
   }
   // The line patterns below backtrack over whitespace, so cap it. Indentation
   // is kept: it carries the levels of a mindmap.
   text = text.replace(/(?<=\S)[^\S\n]{9,}/g, ' ');
-  return { text, title, look, accent, highlight };
+  return { text, title, look, accent, highlight, noteWidth };
 }
 
 /** Entries of a `[a, "b"]` list, from past its opening bracket. */
@@ -180,6 +191,10 @@ function listItems(text: string): string[] | undefined {
 /** A YAML value: one text, or a list in either notation. `below` are the lines after it. */
 function readHighlight(value: string, below: string[]): string | string[] | undefined {
   const scalar = (text: string) => {
+    // A message by its number. Unquoted, YAML takes it for a comment, but the
+    // intent is clear.
+    const number = text.trim().match(/^#\d+(?=$|\s+#)/);
+    if (number) return number[0];
     const quoted = text.trim().match(/^(?:"([^"]*)"|'([^']*)')/);
     return (quoted ? quoted[1] ?? quoted[2] : text.replace(/(?:^|\s)#.*$/, '')).trim();
   };
@@ -198,11 +213,11 @@ function readHighlight(value: string, below: string[]): string | string[] | unde
 
 function warnSetting(warn: Warn, line: number, name: string, value = ''): void {
   if (name === 'theme' && /^\s*["']?default\b/.test(value)) return;
-  if (!['look', 'accent', 'highlight'].includes(name)) warn(line, `Setting "${name}" is not supported and was ignored`);
+  if (!['look', 'accent', 'highlight', 'noteWidth'].includes(name)) warn(line, `Setting "${name}" is not supported and was ignored`);
 }
 
 /** Report the frontmatter settings that change nothing: every top-level key
- *  but `title`, and every direct child of `config` but `look`, `accent` and `highlight`. */
+ *  but `title`, and every direct child of `config` but those `warnSetting` knows. */
 function warnFrontmatter(lines: string[], from: number, to: number, warn: Warn): void {
   let inConfig = false;
   let childIndent = 0;
@@ -311,8 +326,12 @@ export async function parseToIR(source: string): Promise<ParseResult> {
   try {
     const warnings: ParseWarning[] = [];
     const warn: Warn = (line, message) => warnings.push({ line: line + 1, message });
-    const { text, title, look, accent, highlight } = blankPreamble(source, warn);
+    const { text, title, look, accent, highlight, noteWidth } = blankPreamble(source, warn);
     const ir: DiagramIR = PARSERS[type](text, warn);
+    if (noteWidth) {
+      if (ir.type === 'sequence') ir.noteWidth = noteWidth.value;
+      else warn(noteWidth.line, 'Setting "noteWidth" only applies to sequence diagrams and was ignored');
+    }
     if (isEmptyIR(ir)) warnings.push({ line: 1, message: 'The diagram is empty: nothing to draw was found' });
     warnings.sort((a, b) => a.line - b.line);
 
